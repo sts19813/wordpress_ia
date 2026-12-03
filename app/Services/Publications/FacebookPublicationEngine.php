@@ -32,11 +32,12 @@ class FacebookPublicationEngine
         $videos = $this->videosForPublication($article, $image);
         $hasLocalImage = $images->isNotEmpty();
         $hasVideo = $videos->isNotEmpty();
+        $hasCompanyWordPress = $this->articleUrls->hasActiveWordPressProfile($profile);
         $payload = [
             'platform' => WordPressSite::TYPE_FACEBOOK_PAGE,
             'message' => $message,
             'article_url' => $link,
-            'publication_type' => $hasVideo ? 'video' : ($hasLocalImage ? 'photo' : 'link'),
+            'publication_type' => $hasVideo ? 'video' : ($hasLocalImage ? 'photo' : ($link ? 'link' : 'text')),
         ];
 
         if (! $publication) {
@@ -57,7 +58,7 @@ class FacebookPublicationEngine
             ]);
         }
 
-        if (blank($link) && ! $hasVideo) {
+        if (blank($link) && $hasCompanyWordPress && ! $hasVideo) {
             $publication->update([
                 'status' => Publication::STATUS_FAILED,
                 'last_action' => 'publish_facebook_failed',
@@ -144,7 +145,9 @@ class FacebookPublicationEngine
                 'remote_post_key' => $remoteKey,
                 'remote_url' => $remoteUrl,
                 'status' => Publication::STATUS_PUBLISHED,
-                'last_action' => $hasLocalImage ? 'publish_facebook_photo_post' : 'publish_facebook_link_post',
+                'last_action' => $hasLocalImage
+                    ? 'publish_facebook_photo_post'
+                    : ($link ? 'publish_facebook_link_post' : 'publish_facebook_text_post'),
                 'full_response' => [
                     'photos' => $photoResponses,
                     'post' => $response->json(),

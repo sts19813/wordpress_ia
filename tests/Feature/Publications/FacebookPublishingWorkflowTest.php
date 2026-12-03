@@ -417,8 +417,22 @@ class FacebookPublishingWorkflowTest extends TestCase
         );
     }
 
-    public function test_facebook_requires_a_published_wordpress_url(): void
+    public function test_facebook_publishes_directly_when_its_company_has_no_wordpress_profile(): void
     {
+        Http::fake([
+            'graph.facebook.com/v24.0/me*' => Http::response([
+                'id' => '123456789',
+                'name' => 'Noticias Demo',
+                'category' => 'News & media website',
+            ]),
+            'graph.facebook.com/v24.0/123456789/feed' => Http::response([
+                'id' => '123456789_987654321',
+            ]),
+            'graph.facebook.com/v24.0/123456789_987654321*' => Http::response([
+                'permalink_url' => 'https://www.facebook.com/NoticiasDemo/posts/987654321',
+            ]),
+        ]);
+
         $user = User::factory()->create();
         $profile = $this->facebookProfile($user, $this->company($user, 'Cancún News'));
         $article = $this->article($user);
@@ -429,14 +443,49 @@ class FacebookPublishingWorkflowTest extends TestCase
 
         $this->assertDatabaseHas('publications', [
             'wordpress_site_id' => $profile->id,
-            'status' => Publication::STATUS_FAILED,
-            'last_action' => 'publish_facebook_failed',
+            'status' => Publication::STATUS_PUBLISHED,
+            'last_action' => 'publish_facebook_text_post',
         ]);
-        $this->assertStringContainsString(
-            'Primero publica el artículo en WordPress',
-            (string) Publication::query()->sole()->error_message,
-        );
-        Http::assertNothingSent();
+        Http::assertSent(fn (Request $request) => $request->url() === 'https://graph.facebook.com/v24.0/123456789/feed'
+            && ! isset($request['link'])
+            && str_contains((string) $request['message'], 'Contenido completo del artículo generado.'));
+    }
+
+    public function test_facebook_publishes_uploaded_images_directly_when_its_company_has_no_wordpress_profile(): void
+    {
+        Storage::fake('local');
+        Http::fake([
+            'graph.facebook.com/v24.0/me*' => Http::response([
+                'id' => '123456789',
+                'name' => 'Noticias Demo',
+                'category' => 'News & media website',
+            ]),
+            'graph.facebook.com/v24.0/123456789/photos' => Http::response(['id' => 'photo-456']),
+            'graph.facebook.com/v24.0/123456789/feed' => Http::response(['id' => '123456789_987654321']),
+            'graph.facebook.com/v24.0/123456789_987654321*' => Http::response([
+                'permalink_url' => 'https://www.facebook.com/NoticiasDemo/posts/987654321',
+            ]),
+        ]);
+
+        $user = User::factory()->create();
+        $profile = $this->facebookProfile($user, $this->company($user, 'Yucatán Noticias'));
+        $article = $this->article($user);
+        $image = $article->images()->create([
+            'type' => AiImage::TYPE_MAIN,
+            'prompt' => 'Imagen directa de prueba',
+            'status' => AiImage::STATUS_GENERATED,
+            'file_path' => 'manual-images/nota.jpg',
+            'mime_type' => 'image/jpeg',
+        ]);
+        Storage::disk('local')->put($image->file_path, 'imagen directa');
+
+        $publication = app(\App\Services\PublicationService::class)->publishNow($profile, $article);
+
+        $this->assertSame(Publication::STATUS_PUBLISHED, $publication->status);
+        $this->assertSame('publish_facebook_photo_post', $publication->last_action);
+        Http::assertSent(fn (Request $request) => $request->url() === 'https://graph.facebook.com/v24.0/123456789/feed'
+            && ! isset($request['link'])
+            && $request['attached_media[0]'] === json_encode(['media_fbid' => 'photo-456'], JSON_THROW_ON_ERROR));
     }
 
     private function facebookProfile(User $user, ?Company $company = null): WordPressSite
