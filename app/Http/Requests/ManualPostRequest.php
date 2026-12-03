@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Models\WordPressSite;
+use Illuminate\Support\Carbon;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -28,6 +29,7 @@ class ManualPostRequest extends FormRequest
             // the request. Decode it here, before normal validation and storage.
             'content' => trim((string) ($decodedContent !== false ? $decodedContent : $this->input('content'))),
             'publish_as_is' => $this->boolean('publish_as_is'),
+            'schedule_direct' => $this->boolean('schedule_direct'),
             'generate_image_if_missing' => $this->boolean('generate_image_if_missing'),
             'publish_without_review' => $this->boolean('publish_without_review'),
             'company_ids' => array_values(array_unique(array_map('intval', (array) $this->input('company_ids', [])))),
@@ -38,8 +40,15 @@ class ManualPostRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'content' => ['required', 'string', $this->boolean('publish_as_is') ? 'min:1' : 'min:80', 'max:20000'],
+            'content' => ['required', 'string', $this->isDirectSubmissionRequested() ? 'min:1' : 'min:80', 'max:20000'],
             'publish_as_is' => ['boolean'],
+            'schedule_direct' => ['boolean'],
+            'scheduled_for' => [
+                Rule::requiredIf(fn (): bool => $this->boolean('schedule_direct')),
+                'nullable',
+                'date_format:Y-m-d\TH:i',
+                'after:now',
+            ],
             'generate_image_if_missing' => ['boolean'],
             'ai_prompt_profile_id' => [
                 $this->needsAiProfile() ? 'required' : 'nullable',
@@ -70,9 +79,12 @@ class ManualPostRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'content.min' => $this->boolean('publish_as_is')
+            'content.min' => $this->isDirectSubmissionRequested()
                 ? 'Agrega el contenido que deseas publicar.'
                 : 'Agrega al menos 80 caracteres para que la IA tenga contexto suficiente.',
+            'scheduled_for.required' => 'Elige la fecha y hora para programar la publicación.',
+            'scheduled_for.date_format' => 'Indica una fecha y hora válidas para la publicación.',
+            'scheduled_for.after' => 'Elige una fecha y hora futura para la publicación.',
             'images.max' => 'Puedes subir hasta 8 imágenes o 1 video.',
             'images.*.file' => 'Cada archivo debe ser válido.',
             'images.*.mimes' => 'Usa imágenes JPG, PNG o WebP, o un video MP4 o MOV.',
@@ -102,12 +114,12 @@ class ManualPostRequest extends FormRequest
                     $validator->errors()->add('images', 'Por ahora agrega un solo video o varias imágenes, no ambos en la misma publicación.');
                 }
 
-                if (! $this->boolean('publish_as_is')) {
+                if (! $this->publishesAsIs()) {
                     $validator->errors()->add('images', 'Los videos se publican sin IA. Usa “Publicar sin IA” para conservar el video original.');
                 }
             }
 
-            if ($profileIds === [] && $this->boolean('publish_as_is') && $companyIds !== []) {
+            if ($profileIds === [] && $this->publishesAsIs() && $companyIds !== []) {
                 $profileIds = WordPressSite::query()
                     ->whereIn('company_id', $companyIds)
                     ->where('active', true)
@@ -118,9 +130,9 @@ class ManualPostRequest extends FormRequest
             }
 
             if ($profileIds === []) {
-                if (($this->boolean('publish_without_review') || $this->boolean('publish_as_is')) && $companyIds === []) {
+                if (($this->boolean('publish_without_review') || $this->publishesAsIs()) && $companyIds === []) {
                     $validator->errors()->add('publication_profile_ids', 'Selecciona al menos un destino para publicar directamente.');
-                } elseif ($this->boolean('publish_as_is')) {
+                } elseif ($this->publishesAsIs()) {
                     $validator->errors()->add('publication_profile_ids', 'Las empresas seleccionadas no tienen destinos activos para publicar directamente.');
                 }
 
@@ -145,7 +157,7 @@ class ManualPostRequest extends FormRequest
                 }
             }
 
-            if ($this->boolean('publish_as_is')
+            if ($this->publishesAsIs()
                 && WordPressSite::query()->whereIn('id', $profileIds)->where('type', WordPressSite::TYPE_INSTAGRAM)->exists()
                 && count($this->file('images', [])) === 0
                 && ! $this->generatesImageIfMissing()) {
@@ -183,18 +195,44 @@ class ManualPostRequest extends FormRequest
 
     public function publishesAsIs(): bool
     {
-        return (bool) $this->validated('publish_as_is', false);
+        return $this->isDirectSubmissionRequested();
+    }
+
+    public function schedulesDirectPublication(): bool
+    {
+        return $this->boolean('schedule_direct');
+    }
+
+    public function scheduledFor(): ?Carbon
+    {
+        if (! $this->schedulesDirectPublication()) {
+            return null;
+        }
+
+        return Carbon::createFromFormat(
+            'Y-m-d\TH:i',
+            (string) $this->input('scheduled_for'),
+            config('app.timezone'),
+        );
     }
 
     public function generatesImageIfMissing(): bool
     {
-        return (bool) $this->validated('generate_image_if_missing', false)
+        return ! $this->schedulesDirectPublication()
+            && $this->boolean('generate_image_if_missing')
             && count($this->file('images', [])) === 0;
     }
 
     private function needsAiProfile(): bool
     {
-        return ! $this->boolean('publish_as_is')
-            || ($this->boolean('generate_image_if_missing') && count($this->file('images', [])) === 0);
+        return ! $this->isDirectSubmissionRequested()
+            || (! $this->boolean('schedule_direct')
+                && $this->boolean('generate_image_if_missing')
+                && count($this->file('images', [])) === 0);
+    }
+
+    private function isDirectSubmissionRequested(): bool
+    {
+        return $this->boolean('publish_as_is') || $this->boolean('schedule_direct');
     }
 }

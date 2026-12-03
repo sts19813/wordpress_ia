@@ -13,6 +13,7 @@ use App\Models\AiPromptProfile;
 use App\Models\Scheduler;
 use App\Models\SourcePost;
 use App\Models\User;
+use Illuminate\Support\Carbon;
 
 class SchedulerService
 {
@@ -151,21 +152,25 @@ class SchedulerService
         array $publicationProfileIds,
         array $companyIds = [],
         ?AiPromptProfile $imageProfile = null,
+        ?Carbon $scheduledFor = null,
     ): Scheduler {
         $publicationProfileIds = array_values(array_unique(array_map('intval', $publicationProfileIds)));
         $companyIds = array_values(array_unique(array_map('intval', $companyIds)));
 
-        $generateImage = ! $sourcePost->media()->exists() && $imageProfile !== null;
+        $generateImage = $scheduledFor === null && ! $sourcePost->media()->exists() && $imageProfile !== null;
         $task = Scheduler::query()->create([
             'user_id' => $user->id,
             'source_post_id' => $sourcePost->id,
             'ai_article_id' => $article->id,
             'type' => Scheduler::TYPE_QUICK_POST,
-            'name' => 'Publicar contenido manual',
+            'name' => $scheduledFor ? 'Publicación manual programada' : 'Publicar contenido manual',
             'status' => Scheduler::STATUS_QUEUED,
-            'step' => $generateImage ? 'Contenido listo; imagen en cola' : 'Contenido listo; publicación en cola',
+            'step' => $scheduledFor
+                ? 'Programado para '.$scheduledFor->format('d/m/Y H:i')
+                : ($generateImage ? 'Contenido listo; imagen en cola' : 'Contenido listo; publicación en cola'),
             'progress' => $generateImage ? 70 : 90,
             'max_attempts' => 3,
+            'scheduled_for' => $scheduledFor,
             'payload' => [
                 'source_post_ids' => [$sourcePost->id],
                 'origin' => 'manual_post',
@@ -184,7 +189,12 @@ class SchedulerService
         ]);
 
         $this->addEvent($task, 'info', 'Contenido manual listo; se omitió la generación de texto con IA.');
-        if ($generateImage) {
+        if ($scheduledFor) {
+            $this->addEvent($task, 'info', 'La publicación se enviará el '.$scheduledFor->format('d/m/Y H:i').'.');
+            PublishQuickPost::dispatch($task->id)
+                ->onQueue('publication')
+                ->delay($scheduledFor);
+        } elseif ($generateImage) {
             $this->addEvent($task, 'info', 'No se cargaron imágenes; se generará una imagen principal antes de publicar.');
             GenerateAiImage::dispatch($task->id)->onQueue('ai-image');
         } else {

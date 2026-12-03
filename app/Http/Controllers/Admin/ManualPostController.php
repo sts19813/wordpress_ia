@@ -120,6 +120,7 @@ class ManualPostController extends Controller
                 $publicationProfileIds,
                 $companyIds,
                 $request->generatesImageIfMissing() ? $profile : null,
+                $request->scheduledFor(),
             );
         } else {
             $task = $this->scheduler->createManualPostTask(
@@ -146,20 +147,26 @@ class ManualPostController extends Controller
                     : ' Podrás agregar imágenes al revisar el borrador.')));
         $publicationCount = count($publicationProfileIds);
         $publicationMessage = $publicationCount > 0
-            ? ($request->publishesWithoutReview()
+            ? ($request->schedulesDirectPublication()
+                ? ' Se enviará automáticamente en '.$request->scheduledFor()?->format('d/m/Y H:i')." a {$publicationCount} destino(s)."
+                : ($request->publishesWithoutReview()
                 ? " Se publicará automáticamente en {$publicationCount} destino(s)."
-                : " Podrás revisarlo antes de publicarlo en {$publicationCount} destino(s).")
+                : " Podrás revisarlo antes de publicarlo en {$publicationCount} destino(s)."))
             : ' El resultado quedará como borrador.';
 
-        $message = $request->publishesAsIs()
-            ? 'El contenido se añadió directamente a la cola de publicación.'.$imageMessage.$publicationMessage
-            : 'El post se añadió a la cola de generación.'.$imageMessage.$publicationMessage;
+        $message = $request->schedulesDirectPublication()
+            ? 'La publicación quedó programada.'.$imageMessage.$publicationMessage
+            : ($request->publishesAsIs()
+                ? 'El contenido se añadió directamente a la cola de publicación.'.$imageMessage.$publicationMessage
+                : 'El post se añadió a la cola de generación.'.$imageMessage.$publicationMessage);
 
         if ($request->expectsJson()) {
             return response()->json([
                 'task_id' => $task->id,
                 'status_url' => route('admin.scheduler.status', $task),
                 'message' => $message,
+                'scheduled_for' => $task->scheduled_for?->toIso8601String(),
+                'redirect_url' => $request->schedulesDirectPublication() ? route('admin.quick-posts.index') : null,
             ], 202);
         }
 

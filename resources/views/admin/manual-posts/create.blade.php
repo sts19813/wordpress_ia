@@ -164,13 +164,19 @@
                             @endif
                         </div>
                         <div class="card-footer d-flex flex-column flex-sm-row justify-content-end gap-3">
+                            <div class="manual-post-schedule-field" data-schedule-field>
+                                <label for="manual-post-scheduled-for" class="form-label fw-bold fs-8 mb-1">Programar para</label>
+                                <input type="datetime-local" id="manual-post-scheduled-for" name="scheduled_for" class="form-control form-control-solid" value="{{ old('scheduled_for') }}">
+                                @error('scheduled_for')<div class="text-danger fs-8 mt-1">{{ $message }}</div>@enderror
+                            </div>
                             <label class="manual-post-auto-publish d-flex align-items-center gap-2 cursor-pointer mb-0" data-auto-publish-control>
                                 <span class="text-end"><span class="fw-bold text-gray-900 d-block fs-8">Publicar sin revisar</span></span>
                                 <span class="form-check form-switch form-check-custom form-check-solid m-0"><input class="form-check-input" type="checkbox" name="publish_without_review" value="1" id="publish-without-review" @checked(old('publish_without_review', true))></span>
                             </label>
                             <a href="{{ route('admin.quick-posts.index') }}" class="btn btn-light">Cancelar</a>
-                            <button type="submit" class="btn btn-primary" id="manual-post-submit-ai" data-submission-mode="ai"><i class="ki-outline ki-sparkles fs-2"></i>Publicar con IA</button>
-                            <button type="submit" class="btn btn-success" id="manual-post-submit-direct" data-submission-mode="direct" name="publish_as_is" value="1"><i class="ki-outline ki-send fs-2"></i>Publicar sin IA</button>
+                            <button type="submit" class="btn btn-primary" id="manual-post-submit-ai" data-submission-mode="ai"><i class="ki-outline ki-sparkles fs-2"></i>Con IA</button>
+                            <button type="submit" class="btn btn-success" id="manual-post-submit-direct" data-submission-mode="direct" name="publish_as_is" value="1"><i class="ki-outline ki-send fs-2"></i>Sin IA</button>
+                            <button type="submit" class="btn btn-light-primary" id="manual-post-submit-scheduled" data-submission-mode="scheduled"><i class="ki-outline ki-calendar-8 fs-2"></i>Programar</button>
                         </div>
                     </div>
                 </div>
@@ -265,9 +271,10 @@
 .manual-post-destination-icon.is-facebook { background: #1877f2; }.manual-post-destination-icon.is-instagram { background: #c13584; }.manual-post-destination-icon.is-x { background: #111; }.manual-post-destination-icon.is-wordpress { background: #28799e; }
 .manual-post-voice { padding: 1rem; border: 1px dashed var(--bs-primary); border-radius: .5rem; background: var(--bs-primary-light); }.manual-post-voice-controls { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .65rem; }
 .manual-post-auto-publish { min-height: 42px; }
+.manual-post-schedule-field { min-width: 195px; }
 .review-post-image { width: 100%; max-height: 420px; object-fit: cover; }.review-image-empty { display: flex; align-items: center; gap: 1rem; padding: 1rem; border: 1px dashed var(--bs-primary); border-radius: .5rem; background: var(--bs-primary-light); }
 @media (min-width: 768px) { .manual-post-page .card-footer { align-items: center; flex-wrap: wrap; }.manual-post-page .card-footer > .btn { flex: 0 0 auto; width: auto !important; min-width: 0; padding-inline: 1.25rem; white-space: nowrap; }.manual-post-auto-publish { flex: 0 0 auto; margin-right: auto; justify-content: flex-start; }.manual-post-auto-publish > .text-end { text-align: left !important; white-space: nowrap; } }
-@media (max-width: 767.98px) { .manual-post-page .row { --bs-gutter-y: 1rem; }.manual-post-page .card-body { padding: 1.15rem; }.manual-post-mode-button { flex-direction: column; gap: .1rem; font-size: .75rem; }.manual-post-textarea { min-height: 320px; font-size: 1rem; }.manual-post-preview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.manual-post-company { padding: 1rem !important; }.manual-post-destination { align-items: flex-start !important; }.manual-post-page .card-footer { padding: 1rem 1.15rem; }.manual-post-page .card-footer .btn, .manual-post-page .btn-light-primary { width: 100%; }.manual-post-auto-publish { width: 100%; justify-content: space-between; padding: .2rem 0; }.manual-post-voice-controls .btn { flex: 1 1 auto; } }
+@media (max-width: 767.98px) { .manual-post-page .row { --bs-gutter-y: 1rem; }.manual-post-page .card-body { padding: 1.15rem; }.manual-post-mode-button { flex-direction: column; gap: .1rem; font-size: .75rem; }.manual-post-textarea { min-height: 320px; font-size: 1rem; }.manual-post-preview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.manual-post-company { padding: 1rem !important; }.manual-post-destination { align-items: flex-start !important; }.manual-post-page .card-footer { padding: 1rem 1.15rem; }.manual-post-page .card-footer .btn, .manual-post-page .btn-light-primary, .manual-post-schedule-field { width: 100%; }.manual-post-auto-publish { width: 100%; justify-content: space-between; padding: .2rem 0; }.manual-post-voice-controls .btn { flex: 1 1 auto; } }
 </style>
 @endpush
 
@@ -278,7 +285,9 @@ document.addEventListener('DOMContentLoaded', function () {
     if (!form) return;
     const aiSubmitButton = document.getElementById('manual-post-submit-ai');
     const directSubmitButton = document.getElementById('manual-post-submit-direct');
-    const submitButtons = [aiSubmitButton, directSubmitButton].filter(Boolean);
+    const scheduledSubmitButton = document.getElementById('manual-post-submit-scheduled');
+    const submitButtons = [aiSubmitButton, directSubmitButton, scheduledSubmitButton].filter(Boolean);
+    const scheduledForInput = document.getElementById('manual-post-scheduled-for');
     const textarea = document.getElementById('manual-post-content');
     const counter = document.getElementById('manual-post-count');
     const imageInput = document.getElementById('manual-post-images');
@@ -307,6 +316,7 @@ document.addEventListener('DOMContentLoaded', function () {
     let mediaStream = null;
     let audioChunks = [];
     let directSubmission = false;
+    let scheduledSubmission = false;
     let activeSubmitButton = null;
 
     const setHidden = (element, hidden) => element?.classList.toggle('d-none', hidden);
@@ -315,14 +325,16 @@ document.addEventListener('DOMContentLoaded', function () {
         submitButtons.forEach((submitButton) => {
             submitButton.disabled = busy
                 || (submitButton === directSubmitButton && mode === 'url')
+                || (submitButton === scheduledSubmitButton && mode === 'url')
                 || (submitButton === aiSubmitButton && hasUploadedVideo());
         });
         if (busy && activeSubmitButton) {
-            activeSubmitButton.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>' + (directSubmission ? 'Publicando...' : 'Generando...');
+            activeSubmitButton.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>' + (scheduledSubmission ? 'Programando...' : (directSubmission ? 'Publicando...' : 'Generando...'));
         }
         if (! busy) {
-            if (aiSubmitButton) aiSubmitButton.innerHTML = '<i class="ki-outline ki-sparkles fs-2"></i>Publicar con IA';
-            if (directSubmitButton) directSubmitButton.innerHTML = '<i class="ki-outline ki-send fs-2"></i>Publicar sin IA';
+            if (aiSubmitButton) aiSubmitButton.innerHTML = '<i class="ki-outline ki-sparkles fs-2"></i>Con IA';
+            if (directSubmitButton) directSubmitButton.innerHTML = '<i class="ki-outline ki-send fs-2"></i>Sin IA';
+            if (scheduledSubmitButton) scheduledSubmitButton.innerHTML = '<i class="ki-outline ki-calendar-8 fs-2"></i>Programar';
         }
     };
     const hasUploadedImages = () => (imageInput?.files?.length || 0) > 0;
@@ -353,6 +365,7 @@ document.addEventListener('DOMContentLoaded', function () {
         imageInput.disabled = mode === 'url';
         radioInputs.forEach((input) => { input.disabled = mode !== 'url'; });
         if (directSubmitButton) directSubmitButton.disabled = mode === 'url';
+        if (scheduledSubmitButton) scheduledSubmitButton.disabled = mode === 'url';
         syncPublicationOptions();
     };
     const syncCompany = (companyId, checked) => destinationChecks.filter((input) => Number(input.dataset.companyDestination) === Number(companyId)).forEach((input) => { input.checked = checked; });
@@ -466,11 +479,15 @@ document.addEventListener('DOMContentLoaded', function () {
     stopButton?.addEventListener('click', () => { if (mediaRecorder?.state === 'recording') mediaRecorder.stop(); });
     form.addEventListener('submit', async (event) => {
         event.preventDefault();
-        if (!form.reportValidity()) return;
         activeSubmitButton = event.submitter || aiSubmitButton;
         directSubmission = activeSubmitButton?.dataset.submissionMode === 'direct';
+        scheduledSubmission = activeSubmitButton?.dataset.submissionMode === 'scheduled';
+        if (scheduledForInput) {
+            scheduledForInput.setCustomValidity(scheduledSubmission && !scheduledForInput.value ? 'Elige una fecha y hora futura.' : '');
+        }
+        if (!form.reportValidity()) return;
         setButton(true);
-        Swal.fire({ title: directSubmission ? 'Publicando contenido' : 'Generando post', html: '<div class="text-muted">Enviando la información...</div><div class="progress h-8px mt-4"><div class="progress-bar progress-bar-striped progress-bar-animated" style="width:5%"></div></div>', allowEscapeKey: false, allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+        Swal.fire({ title: scheduledSubmission ? 'Programando publicación' : (directSubmission ? 'Publicando contenido' : 'Generando post'), html: '<div class="text-muted">Enviando la información...</div><div class="progress h-8px mt-4"><div class="progress-bar progress-bar-striped progress-bar-animated" style="width:5%"></div></div>', allowEscapeKey: false, allowOutsideClick: false, didOpen: () => Swal.showLoading() });
         try {
             const formData = new FormData(form);
             if (mode !== 'url') {
@@ -480,10 +497,19 @@ document.addEventListener('DOMContentLoaded', function () {
                 formData.delete('content');
                 formData.set('encoded_content', encodeUtf8ForTransport(textarea.value));
             }
-            if (directSubmission) formData.set('publish_as_is', '1');
+            if (directSubmission || scheduledSubmission) formData.set('publish_as_is', '1');
+            if (scheduledSubmission) {
+                formData.set('schedule_direct', '1');
+                formData.set('generate_image_if_missing', '0');
+            }
             const response = await fetch(form.action, { method: 'POST', body: formData, headers: { 'X-CSRF-TOKEN': csrfToken, Accept: 'application/json' }, credentials: 'same-origin' });
             const body = await readJsonResponse(response, 'No fue posible iniciar la publicación.');
             if (!response.ok) throw new Error(body.message || Object.values(body.errors || {}).flat()[0] || 'Revisa los datos de la nota.');
+            if (scheduledSubmission && body.scheduled_for) {
+                await Swal.fire({ icon: 'success', title: 'Publicación programada', text: body.message, confirmButtonText: 'Ver bitácora', allowOutsideClick: false });
+                window.location.assign(body.redirect_url || '{{ route('admin.quick-posts.index') }}');
+                return;
+            }
             updateGeneratingAlert(10, body.message); pollTask(body.status_url);
         } catch (error) {
             Swal.close(); setButton(false); swalError('No se pudo iniciar', error.message);

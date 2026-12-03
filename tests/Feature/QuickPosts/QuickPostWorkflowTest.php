@@ -175,6 +175,63 @@ class QuickPostWorkflowTest extends TestCase
         Queue::assertPushedOn('publication', PublishQuickPost::class);
     }
 
+    public function test_manual_post_can_be_scheduled_for_direct_publication_without_ai(): void
+    {
+        Queue::fake();
+        Storage::fake('local');
+        $user = User::factory()->create();
+        $company = $user->companies()->create(['name' => 'Empresa programada', 'active' => true]);
+        $destination = $this->publicationProfile($user, ['company_id' => $company->id]);
+        $scheduledFor = now()->addHour()->startOfMinute();
+
+        $this->actingAs($user)
+            ->post(route('admin.manual-posts.store'), [
+                'content' => 'Contenido escrito por la persona que se publicará en la fecha configurada.',
+                'schedule_direct' => true,
+                'scheduled_for' => $scheduledFor->format('Y-m-d\\TH:i'),
+                'generate_image_if_missing' => true,
+                'company_ids' => [$company->id],
+                'publication_profile_ids' => [$destination->id],
+                'images' => [UploadedFile::fake()->image('programada.jpg', 1200, 630)],
+            ])
+            ->assertRedirect(route('admin.quick-posts.index'));
+
+        $task = Scheduler::query()->sole();
+        $article = AiArticle::query()->sole();
+
+        $this->assertSame('Publicación manual programada', $task->name);
+        $this->assertTrue($task->payload['publish_as_is']);
+        $this->assertFalse($task->payload['generate_image']);
+        $this->assertFalse($task->payload['requires_review']);
+        $this->assertTrue($task->scheduled_for->equalTo($scheduledFor));
+        $this->assertNull($article->ai_prompt_profile_id);
+        Queue::assertPushedOn('publication', PublishQuickPost::class);
+        Queue::assertNotPushed(GenerateAiArticle::class);
+        Queue::assertNotPushed(GenerateAiImage::class);
+    }
+
+    public function test_scheduled_manual_post_requires_a_future_date_and_time(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $company = $user->companies()->create(['name' => 'Empresa programada', 'active' => true]);
+        $destination = $this->publicationProfile($user, ['company_id' => $company->id]);
+
+        $this->actingAs($user)
+            ->postJson(route('admin.manual-posts.store'), [
+                'content' => 'Contenido que no puede programarse en una fecha que ya pasó.',
+                'schedule_direct' => true,
+                'scheduled_for' => now()->subMinute()->format('Y-m-d\\TH:i'),
+                'company_ids' => [$company->id],
+                'publication_profile_ids' => [$destination->id],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('scheduled_for');
+
+        $this->assertDatabaseCount('schedulers', 0);
+        Queue::assertNothingPushed();
+    }
+
     public function test_direct_manual_post_with_an_uploaded_image_can_target_instagram(): void
     {
         Queue::fake();
@@ -354,8 +411,10 @@ class QuickPostWorkflowTest extends TestCase
             ->assertSee('Cargar audio')
             ->assertSee('Generar con IA')
             ->assertSee('Conservar imágenes originales')
-            ->assertSee('Publicar con IA')
-            ->assertSee('Publicar sin IA')
+            ->assertSee('>Con IA<', false)
+            ->assertSee('>Sin IA<', false)
+            ->assertSee('>Programar<', false)
+            ->assertSee('name="scheduled_for"', false)
             ->assertDontSee('Publicar contenido tal cual')
             ->assertSee('name="image_mode"', false)
             ->assertSee('name="ai_prompt_profile_id"', false)
