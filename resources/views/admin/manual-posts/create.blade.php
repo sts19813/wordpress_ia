@@ -174,9 +174,8 @@
                                 <span class="form-check form-switch form-check-custom form-check-solid m-0"><input class="form-check-input" type="checkbox" name="publish_without_review" value="1" id="publish-without-review" @checked(old('publish_without_review', true))></span>
                             </label>
                             <a href="{{ route('admin.quick-posts.index') }}" class="btn btn-light">Cancelar</a>
-                            <button type="submit" class="btn btn-primary" id="manual-post-submit-ai" data-submission-mode="ai"><i class="ki-outline ki-sparkles fs-2"></i>Con IA</button>
-                            <button type="submit" class="btn btn-success" id="manual-post-submit-direct" data-submission-mode="direct" name="publish_as_is" value="1"><i class="ki-outline ki-send fs-2"></i>Sin IA</button>
-                            <button type="submit" class="btn btn-light-primary" id="manual-post-submit-scheduled" data-submission-mode="scheduled"><i class="ki-outline ki-calendar-8 fs-2"></i>Programar</button>
+                            <button type="submit" class="btn btn-primary" id="manual-post-submit-ai" data-submission-mode="ai">Con IA</button>
+                            <button type="submit" class="btn btn-success" id="manual-post-submit-direct" data-submission-mode="direct" name="publish_as_is" value="1">Sin IA</button>
                         </div>
                     </div>
                 </div>
@@ -285,8 +284,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (!form) return;
     const aiSubmitButton = document.getElementById('manual-post-submit-ai');
     const directSubmitButton = document.getElementById('manual-post-submit-direct');
-    const scheduledSubmitButton = document.getElementById('manual-post-submit-scheduled');
-    const submitButtons = [aiSubmitButton, directSubmitButton, scheduledSubmitButton].filter(Boolean);
+    const submitButtons = [aiSubmitButton, directSubmitButton].filter(Boolean);
     const scheduledForInput = document.getElementById('manual-post-scheduled-for');
     const textarea = document.getElementById('manual-post-content');
     const counter = document.getElementById('manual-post-count');
@@ -321,20 +319,19 @@ document.addEventListener('DOMContentLoaded', function () {
 
     const setHidden = (element, hidden) => element?.classList.toggle('d-none', hidden);
     const refreshCounter = () => { if (counter && textarea) counter.textContent = String(textarea.value.length); };
+    const hasScheduledDate = () => Boolean(scheduledForInput?.value);
     const setButton = (busy) => {
         submitButtons.forEach((submitButton) => {
             submitButton.disabled = busy
                 || (submitButton === directSubmitButton && mode === 'url')
-                || (submitButton === scheduledSubmitButton && mode === 'url')
-                || (submitButton === aiSubmitButton && hasUploadedVideo());
+                || (submitButton === aiSubmitButton && (hasUploadedVideo() || hasScheduledDate()));
         });
         if (busy && activeSubmitButton) {
             activeSubmitButton.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>' + (scheduledSubmission ? 'Programando...' : (directSubmission ? 'Publicando...' : 'Generando...'));
         }
         if (! busy) {
-            if (aiSubmitButton) aiSubmitButton.innerHTML = '<i class="ki-outline ki-sparkles fs-2"></i>Con IA';
-            if (directSubmitButton) directSubmitButton.innerHTML = '<i class="ki-outline ki-send fs-2"></i>Sin IA';
-            if (scheduledSubmitButton) scheduledSubmitButton.innerHTML = '<i class="ki-outline ki-calendar-8 fs-2"></i>Programar';
+            if (aiSubmitButton) aiSubmitButton.textContent = 'Con IA';
+            if (directSubmitButton) directSubmitButton.textContent = 'Sin IA';
         }
     };
     const hasUploadedImages = () => (imageInput?.files?.length || 0) > 0;
@@ -345,7 +342,7 @@ document.addEventListener('DOMContentLoaded', function () {
         setHidden(imageAiOption, mode === 'url' || hasImages);
         if (generateImageIfMissing) generateImageIfMissing.disabled = mode === 'url' || hasImages;
         if (hasImages && generateImageIfMissing) generateImageIfMissing.checked = false;
-        if (aiSubmitButton) aiSubmitButton.disabled = hasVideo;
+        if (aiSubmitButton) aiSubmitButton.disabled = hasVideo || hasScheduledDate();
         if (profileSelect) {
             profileSelect.disabled = false;
             profileSelect.required = true;
@@ -365,7 +362,6 @@ document.addEventListener('DOMContentLoaded', function () {
         imageInput.disabled = mode === 'url';
         radioInputs.forEach((input) => { input.disabled = mode !== 'url'; });
         if (directSubmitButton) directSubmitButton.disabled = mode === 'url';
-        if (scheduledSubmitButton) scheduledSubmitButton.disabled = mode === 'url';
         syncPublicationOptions();
     };
     const syncCompany = (companyId, checked) => destinationChecks.filter((input) => Number(input.dataset.companyDestination) === Number(companyId)).forEach((input) => { input.checked = checked; });
@@ -439,6 +435,7 @@ document.addEventListener('DOMContentLoaded', function () {
     };
 
     textarea?.addEventListener('input', refreshCounter);
+    scheduledForInput?.addEventListener('change', () => syncPublicationOptions());
     modeButtons.forEach((item) => item.addEventListener('click', () => setMode(item.dataset.postMode)));
     generateImageIfMissing?.addEventListener('change', syncPublicationOptions);
     companyToggles.forEach((toggle) => toggle.addEventListener('change', () => syncCompany(toggle.dataset.companyToggle, toggle.checked)));
@@ -481,10 +478,7 @@ document.addEventListener('DOMContentLoaded', function () {
         event.preventDefault();
         activeSubmitButton = event.submitter || aiSubmitButton;
         directSubmission = activeSubmitButton?.dataset.submissionMode === 'direct';
-        scheduledSubmission = activeSubmitButton?.dataset.submissionMode === 'scheduled';
-        if (scheduledForInput) {
-            scheduledForInput.setCustomValidity(scheduledSubmission && !scheduledForInput.value ? 'Elige una fecha y hora futura.' : '');
-        }
+        scheduledSubmission = directSubmission && hasScheduledDate();
         if (!form.reportValidity()) return;
         setButton(true);
         Swal.fire({ title: scheduledSubmission ? 'Programando publicación' : (directSubmission ? 'Publicando contenido' : 'Generando post'), html: '<div class="text-muted">Enviando la información...</div><div class="progress h-8px mt-4"><div class="progress-bar progress-bar-striped progress-bar-animated" style="width:5%"></div></div>', allowEscapeKey: false, allowOutsideClick: false, didOpen: () => Swal.showLoading() });
@@ -497,7 +491,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 formData.delete('content');
                 formData.set('encoded_content', encodeUtf8ForTransport(textarea.value));
             }
-            if (directSubmission || scheduledSubmission) formData.set('publish_as_is', '1');
+            if (directSubmission) formData.set('publish_as_is', '1');
             if (scheduledSubmission) {
                 formData.set('schedule_direct', '1');
                 formData.set('generate_image_if_missing', '0');

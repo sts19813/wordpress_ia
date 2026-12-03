@@ -200,7 +200,8 @@ class ManualPostRequest extends FormRequest
 
     public function schedulesDirectPublication(): bool
     {
-        return $this->boolean('schedule_direct');
+        return $this->boolean('schedule_direct')
+            || ($this->boolean('publish_as_is') && filled($this->input('scheduled_for')));
     }
 
     public function scheduledFor(): ?Carbon
@@ -226,13 +227,13 @@ class ManualPostRequest extends FormRequest
     private function needsAiProfile(): bool
     {
         return ! $this->isDirectSubmissionRequested()
-            || (! $this->boolean('schedule_direct')
+            || (! $this->schedulesDirectPublication()
                 && $this->boolean('generate_image_if_missing')
                 && count($this->file('images', [])) === 0);
     }
 
     private function isDirectSubmissionRequested(): bool
     {
-        return $this->boolean('publish_as_is') || $this->boolean('schedule_direct');
+        return $this->boolean('publish_as_is') || $this->schedulesDirectPublication();
     }
 }

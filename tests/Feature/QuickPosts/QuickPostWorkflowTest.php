@@ -187,7 +187,7 @@ class QuickPostWorkflowTest extends TestCase
         $this->actingAs($user)
             ->post(route('admin.manual-posts.store'), [
                 'content' => 'Contenido escrito por la persona que se publicará en la fecha configurada.',
-                'schedule_direct' => true,
+                'publish_as_is' => true,
                 'scheduled_for' => $scheduledFor->format('Y-m-d\\TH:i'),
                 'generate_image_if_missing' => true,
                 'company_ids' => [$company->id],
@@ -220,7 +220,7 @@ class QuickPostWorkflowTest extends TestCase
         $this->actingAs($user)
             ->postJson(route('admin.manual-posts.store'), [
                 'content' => 'Contenido que no puede programarse en una fecha que ya pasó.',
-                'schedule_direct' => true,
+                'publish_as_is' => true,
                 'scheduled_for' => now()->subMinute()->format('Y-m-d\\TH:i'),
                 'company_ids' => [$company->id],
                 'publication_profile_ids' => [$destination->id],
@@ -413,7 +413,7 @@ class QuickPostWorkflowTest extends TestCase
             ->assertSee('Conservar imágenes originales')
             ->assertSee('>Con IA<', false)
             ->assertSee('>Sin IA<', false)
-            ->assertSee('>Programar<', false)
+            ->assertDontSee('>Programar<', false)
             ->assertSee('name="scheduled_for"', false)
             ->assertDontSee('Publicar contenido tal cual')
             ->assertSee('name="image_mode"', false)
