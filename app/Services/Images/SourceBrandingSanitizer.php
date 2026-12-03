@@ -54,7 +54,7 @@ class SourceBrandingSanitizer
         ];
     }
 
-    /** @return array<string, array<int, array<string, float|int>>> */
+    /** @return array<string, array<int, array<string, mixed>>> */
     private function matchingDomains(?string $sourceUrl): array
     {
         $host = strtolower(trim((string) parse_url((string) $sourceUrl, PHP_URL_HOST)));
@@ -74,7 +74,7 @@ class SourceBrandingSanitizer
         return $matches;
     }
 
-    /** @param array<string, float|int> $region */
+    /** @param array<string, mixed> $region */
     private function obscureRegion(\GdImage $image, array $region): void
     {
         $imageWidth = imagesx($image);
@@ -85,6 +85,12 @@ class SourceBrandingSanitizer
         $height = max(2, min($imageHeight - $y, (int) ceil($imageHeight * (float) ($region['height'] ?? 0))));
 
         if ($width < 2 || $height < 2) {
+            return;
+        }
+
+        if (($region['mode'] ?? null) === 'cover') {
+            $this->coverRegion($image, $x, $y, $width, $height);
+
             return;
         }
 
@@ -104,6 +110,38 @@ class SourceBrandingSanitizer
         }
 
         imagecopy($image, $crop, $x, $y, 0, 0, $width, $height);
+    }
+
+    private function coverRegion(\GdImage $image, int $x, int $y, int $width, int $height): void
+    {
+        $samples = [];
+        $imageWidth = imagesx($image);
+        $imageHeight = imagesy($image);
+        $points = [
+            [$x - 3, $y + (int) floor($height / 2)],
+            [$x + $width + 3, $y + (int) floor($height / 2)],
+            [$x + (int) floor($width / 2), $y - 3],
+            [$x + (int) floor($width / 2), $y + $height + 3],
+        ];
+
+        foreach ($points as [$sampleX, $sampleY]) {
+            if ($sampleX < 0 || $sampleY < 0 || $sampleX >= $imageWidth || $sampleY >= $imageHeight) {
+                continue;
+            }
+
+            $color = imagecolorsforindex($image, imagecolorat($image, $sampleX, $sampleY));
+            $samples[] = $color;
+        }
+
+        if ($samples === []) {
+            return;
+        }
+
+        $red = (int) round(array_sum(array_column($samples, 'red')) / count($samples));
+        $green = (int) round(array_sum(array_column($samples, 'green')) / count($samples));
+        $blue = (int) round(array_sum(array_column($samples, 'blue')) / count($samples));
+        $fill = imagecolorallocate($image, $red, $green, $blue);
+        imagefilledrectangle($image, $x, $y, $x + $width - 1, $y + $height - 1, $fill);
     }
 
     private function encode(\GdImage $image, string $mimeType): ?string

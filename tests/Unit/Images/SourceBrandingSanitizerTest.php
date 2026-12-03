@@ -20,6 +20,13 @@ class SourceBrandingSanitizerTest extends TestCase
         $this->assertSame(['quintanaroohoy.com'], $result['domains']);
         $this->assertSame('image/jpeg', $result['mime_type']);
         $this->assertNotSame($binary, $result['binary']);
+
+        $image = imagecreatefromstring($result['binary']);
+        $first = imagecolorsforindex($image, imagecolorat($image, 780, 20));
+        $second = imagecolorsforindex($image, imagecolorat($image, 950, 145));
+        $this->assertLessThanOrEqual(3, abs($first['red'] - $second['red']));
+        $this->assertLessThanOrEqual(3, abs($first['green'] - $second['green']));
+        $this->assertLessThanOrEqual(3, abs($first['blue'] - $second['blue']));
     }
 
     public function test_it_leaves_unconfigured_source_images_untouched(): void

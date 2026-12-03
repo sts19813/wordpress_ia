@@ -14,7 +14,8 @@ return [
     */
     'domains' => [
         'quintanaroohoy.com' => [
-            ['x' => 0.76, 'y' => 0.01, 'width' => 0.23, 'height' => 0.22, 'strength' => 6],
+            // Opaque cover: remove the mark altogether instead of merely blurring it.
+            ['x' => 0.73, 'y' => 0.0, 'width' => 0.27, 'height' => 0.28, 'mode' => 'cover'],
         ],
     ],
 ];
