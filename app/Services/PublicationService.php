@@ -6,6 +6,7 @@ use App\Models\AiArticle;
 use App\Models\AiImage;
 use App\Models\Publication;
 use App\Models\WordPressSite;
+use App\Services\Images\VideoPosterService;
 use App\Services\Publications\FacebookPageClient;
 use App\Services\Publications\FacebookPublicationEngine;
 use App\Services\Publications\InstagramClient;
@@ -29,6 +30,7 @@ class PublicationService
         private readonly InstagramClient $instagramClient,
         private readonly XPublicationEngine $x,
         private readonly XClient $xClient,
+        private readonly VideoPosterService $videoPosters,
     ) {}
 
     public function createPublication(WordPressSite $site, AiArticle $article, ?AiImage $image = null): Publication
@@ -45,6 +47,12 @@ class PublicationService
     public function uploadImages(Publication $publication, iterable $images, bool $firstImageIsFeatured = true): Publication
     {
         return $this->engine->uploadImages($publication, $images, $firstImageIsFeatured);
+    }
+
+    /** @param iterable<int, AiImage> $videos */
+    public function uploadVideos(Publication $publication, iterable $videos): Publication
+    {
+        return $this->engine->uploadVideos($publication, $videos);
     }
 
     public function createCategory(WordPressSite $site, string $name): array
@@ -139,6 +147,8 @@ class PublicationService
             return $this->x->publishNow($site, $article, $image);
         }
 
+        $this->videoPosters->ensureFor($article);
+
         $publication = Publication::query()
             ->where('wordpress_site_id', $site->id)
             ->where('ai_article_id', $article->id)
@@ -163,9 +173,16 @@ class PublicationService
                 && Storage::disk('local')->exists($candidate->file_path))
             ->sortBy(fn (AiImage $candidate): int => $candidate->type === AiImage::TYPE_MAIN ? 0 : 1)
             ->values();
+        $videos = $publication->aiArticle->images
+            ->filter(fn (AiImage $candidate): bool => $candidate->status === AiImage::STATUS_GENERATED
+                && filled($candidate->file_path)
+                && ($candidate->type === AiImage::TYPE_VIDEO || str_starts_with((string) $candidate->mime_type, 'video/'))
+                && Storage::disk('local')->exists($candidate->file_path))
+            ->values();
         $image ??= $images->first();
 
         $hasGallery = str_contains((string) data_get($publication->request_payload, 'content', ''), '<!-- pulsosur-gallery:start -->');
+        $hasVideos = str_contains((string) data_get($publication->request_payload, 'content', ''), '<!-- pulsosur-videos:start -->');
         $needsFeaturedImage = ! $publication->remote_featured_media_id;
         $galleryImages = $needsFeaturedImage ? $images : $images->skip(1)->values();
 
@@ -174,6 +191,14 @@ class PublicationService
                 $publication = $this->uploadImages($publication, $galleryImages, $needsFeaturedImage);
             } catch (Throwable) {
                 // A missing media permission should not prevent publishing the text.
+            }
+        }
+
+        if ($videos->isNotEmpty() && ! $hasVideos) {
+            try {
+                $publication = $this->uploadVideos($publication, $videos);
+            } catch (Throwable) {
+                // A host that blocks video uploads can still receive the article and its featured image.
             }
         }
 

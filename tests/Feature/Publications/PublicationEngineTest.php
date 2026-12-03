@@ -173,6 +173,51 @@ class PublicationEngineTest extends TestCase
             && str_contains((string) $request['content'], 'https://wp.test/media/second.jpg'));
     }
 
+    public function test_wordpress_uploads_the_video_and_creates_a_local_cover_when_no_image_was_supplied(): void
+    {
+        Storage::fake('local');
+        $mediaCount = 0;
+        Http::fake(function (Request $request) use (&$mediaCount) {
+            if (str_ends_with($request->url(), '/media')) {
+                $mediaCount++;
+                $isVideo = str_contains((string) ($request->header('Content-Type')[0] ?? ''), 'video/mp4');
+
+                return Http::response([
+                    'id' => $mediaCount,
+                    'source_url' => $isVideo ? 'https://wp.test/media/video.mp4' : 'https://wp.test/media/poster.jpg',
+                ]);
+            }
+            if (str_ends_with($request->url(), '/posts')) {
+                return Http::response(['id' => 124, 'link' => 'https://wp.test/post', 'status' => 'publish'], 201);
+            }
+
+            return Http::response([], 404);
+        });
+        $article = $this->article();
+        $video = $article->images()->create([
+            'type' => AiImage::TYPE_VIDEO,
+            'prompt' => 'Video original',
+            'status' => AiImage::STATUS_GENERATED,
+            'file_path' => 'ai-images/video.mp4',
+            'mime_type' => 'video/mp4',
+        ]);
+        Storage::disk('local')->put($video->file_path, 'video-content');
+
+        $publication = app(PublicationService::class)->publishNow($this->site(), $article);
+
+        $this->assertSame(Publication::STATUS_PUBLISHED, $publication->status);
+        $this->assertSame(1, $publication->remote_featured_media_id);
+        $this->assertSame(2, $mediaCount);
+        $this->assertDatabaseHas('ai_images', [
+            'ai_article_id' => $article->id,
+            'model' => 'video_poster',
+            'type' => AiImage::TYPE_MAIN,
+        ]);
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/posts')
+            && $request['featured_media'] === 1
+            && str_contains((string) $request['content'], 'https://wp.test/media/video.mp4'));
+    }
+
     private function site(): WordPressSite
     {
         return WordPressSite::query()->create([

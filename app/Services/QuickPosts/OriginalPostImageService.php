@@ -22,7 +22,9 @@ class OriginalPostImageService
             throw new RuntimeException('No se encontraron imágenes originales disponibles para conservar.');
         }
 
-        foreach ($mediaItems as $index => $media) {
+        $imagePosition = 0;
+
+        foreach ($mediaItems as $media) {
             $path = "ai-images/{$article->id}/original-{$media->id}-".basename((string) $media->file_path);
             $isVideo = $media->type === 'video' || str_starts_with((string) $media->mime_type, 'video/');
 
@@ -40,10 +42,10 @@ class OriginalPostImageService
                 'ai_article_id' => $article->id,
                 'type' => $isVideo
                     ? AiImage::TYPE_VIDEO
-                    : ($index === 0 ? AiImage::TYPE_MAIN : AiImage::TYPE_VARIANT),
+                    : ($imagePosition === 0 ? AiImage::TYPE_MAIN : AiImage::TYPE_VARIANT),
                 'title' => $isVideo
                     ? 'Video original'
-                    : ($index === 0 ? 'Imagen principal original' : 'Imagen original '.($index + 1)),
+                    : ($imagePosition === 0 ? 'Imagen principal original' : 'Imagen original '.($imagePosition + 1)),
                 'prompt' => $isVideo
                     ? 'Video original conservado sin generación ni modificación por IA.'
                     : 'Imagen original conservada sin generación ni modificación por IA.',
@@ -68,6 +70,10 @@ class OriginalPostImageService
                 'generation_error' => null,
             ]);
             $image->save();
+
+            if (! $isVideo) {
+                $imagePosition++;
+            }
         }
 
         return $mediaItems->count();

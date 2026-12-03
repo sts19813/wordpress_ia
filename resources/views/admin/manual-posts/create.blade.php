@@ -85,7 +85,7 @@
                                 <div class="separator my-7"></div>
                                 <label for="manual-post-images" class="form-label fw-bold">Imágenes o video</label>
                                 <label class="manual-post-upload d-flex flex-column align-items-center justify-content-center rounded border border-dashed p-6 cursor-pointer" for="manual-post-images">
-                                    <i class="ki-outline ki-picture fs-2x text-primary mb-2"></i><span class="fw-bold text-gray-900">Subir desde galería</span><span class="text-muted fs-8">Hasta 8 imágenes o 1 video.</span>
+                                    <i class="ki-outline ki-picture fs-2x text-primary mb-2"></i><span class="fw-bold text-gray-900">Subir desde galería</span><span class="text-muted fs-8">Hasta 7 imágenes y 1 video.</span>
                                 </label>
                                 <input id="manual-post-images" class="d-none @error('images') is-invalid @enderror @error('images.*') is-invalid @enderror" type="file" name="images[]" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime" multiple>
                                 @error('images')<div class="text-danger fs-7 mt-3">{{ $message }}</div>@enderror
@@ -446,7 +446,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if ((imageInput.files || []).length > 8) { const transfer = new DataTransfer(); files.forEach((file) => transfer.items.add(file)); imageInput.files = transfer.files; }
         const selectedFiles = Array.from(imageInput.files || []);
         const videoFiles = selectedFiles.filter((file) => file.type.startsWith('video/'));
-        imageInput.setCustomValidity(videoFiles.length > 0 && selectedFiles.length > 1 ? 'Agrega un solo video o varias imágenes, no ambos.' : '');
+        imageInput.setCustomValidity(videoFiles.length > 1 ? 'Agrega un solo video por publicación.' : '');
         selectedFiles.forEach((file, index) => { const item = document.createElement('div'); const media = document.createElement(file.type.startsWith('video/') ? 'video' : 'img'); const label = document.createElement('span'); item.className = 'manual-post-preview-item'; media.src = URL.createObjectURL(file); if (media instanceof HTMLVideoElement) { media.muted = true; media.playsInline = true; media.controls = true; media.onloadeddata = () => URL.revokeObjectURL(media.src); } else { media.alt = ''; media.onload = () => URL.revokeObjectURL(media.src); } label.textContent = file.type.startsWith('video/') ? 'Video' : String(index + 1); item.append(media, label); preview.appendChild(item); });
         syncPublicationOptions();
     });

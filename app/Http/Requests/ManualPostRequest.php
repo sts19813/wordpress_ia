@@ -85,7 +85,7 @@ class ManualPostRequest extends FormRequest
             'scheduled_for.required' => 'Elige la fecha y hora para programar la publicación.',
             'scheduled_for.date_format' => 'Indica una fecha y hora válidas para la publicación.',
             'scheduled_for.after' => 'Elige una fecha y hora futura para la publicación.',
-            'images.max' => 'Puedes subir hasta 8 imágenes o 1 video.',
+            'images.max' => 'Puedes subir hasta 8 archivos: un video y hasta 7 imágenes.',
             'images.*.file' => 'Cada archivo debe ser válido.',
             'images.*.mimes' => 'Usa imágenes JPG, PNG o WebP, o un video MP4 o MOV.',
             'images.*.max' => 'Cada imagen puede pesar máximo 10 MB y el video hasta 240 MB.',
@@ -110,8 +110,8 @@ class ManualPostRequest extends FormRequest
             }
 
             if ($videos->isNotEmpty()) {
-                if ($videos->count() > 1 || count($this->file('images', [])) > 1) {
-                    $validator->errors()->add('images', 'Por ahora agrega un solo video o varias imágenes, no ambos en la misma publicación.');
+                if ($videos->count() > 1) {
+                    $validator->errors()->add('images', 'Puedes agregar un solo video por publicación.');
                 }
 
                 if (! $this->publishesAsIs()) {

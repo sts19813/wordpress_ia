@@ -299,6 +299,33 @@ class QuickPostWorkflowTest extends TestCase
         Queue::assertNotPushed(GenerateAiArticle::class);
     }
 
+    public function test_manual_video_can_include_an_uploaded_image_for_the_wordpress_cover(): void
+    {
+        Queue::fake();
+        Storage::fake('local');
+        $user = User::factory()->create();
+        $company = $user->companies()->create(['name' => 'Empresa de video', 'active' => true]);
+        $destination = $this->publicationProfile($user, ['company_id' => $company->id]);
+
+        $this->actingAs($user)
+            ->post(route('admin.manual-posts.store'), [
+                'content' => 'Video original con una portada cargada para su publicación en WordPress.',
+                'publish_as_is' => true,
+                'company_ids' => [$company->id],
+                'publication_profile_ids' => [$destination->id],
+                'images' => [
+                    UploadedFile::fake()->create('video-original.mp4', 1024, 'video/mp4'),
+                    UploadedFile::fake()->image('portada.jpg', 1200, 630),
+                ],
+            ])
+            ->assertSessionHasNoErrors();
+
+        $article = AiArticle::query()->sole();
+        $this->assertTrue($article->images()->where('type', AiImage::TYPE_VIDEO)->exists());
+        $this->assertTrue($article->images()->where('type', AiImage::TYPE_MAIN)->exists());
+        Queue::assertPushedOn('publication', PublishQuickPost::class);
+    }
+
     public function test_manual_video_cannot_enter_the_ai_generation_flow(): void
     {
         Storage::fake('local');

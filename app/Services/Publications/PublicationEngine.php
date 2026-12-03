@@ -88,6 +88,50 @@ class PublicationEngine
         return $publication->fresh();
     }
 
+    /**
+     * Uploads original videos to WordPress and appends playable video blocks to
+     * the article. The featured image remains an image, never a video file.
+     *
+     * @param iterable<int, AiImage> $videos
+     */
+    public function uploadVideos(Publication $publication, iterable $videos): Publication
+    {
+        $uploads = [];
+
+        foreach ($videos as $video) {
+            if (! $video->file_path || ! Storage::disk('local')->exists($video->file_path)) {
+                continue;
+            }
+
+            $response = $this->client->uploadMedia(
+                $publication->wordpressSite,
+                Storage::disk('local')->get($video->file_path),
+                basename($video->file_path),
+                $video->mime_type ?: Storage::disk('local')->mimeType($video->file_path) ?: 'video/mp4',
+            );
+            $uploads[] = [
+                'id' => (int) $response->json('id'),
+                'url' => (string) $response->json('source_url'),
+                'title' => (string) ($video->title ?: 'Video de la publicación'),
+                'response' => $response->json(),
+            ];
+        }
+
+        if ($uploads === []) {
+            return $publication;
+        }
+
+        $payload = $publication->request_payload ?: $this->postPayload($publication->aiArticle);
+        $payload['content'] = $this->contentWithVideos((string) ($payload['content'] ?? ''), $uploads);
+        $publication->update([
+            'request_payload' => $payload,
+            'last_action' => 'upload_videos',
+            'full_response' => ['videos' => $uploads],
+        ]);
+
+        return $publication->fresh();
+    }
+
     public function createCategory(WordPressSite $site, string $name): array
     {
         return $this->client->post($site, '/wp-json/wp/v2/categories', [
@@ -189,8 +233,10 @@ class PublicationEngine
         $payload = $this->postPayload($publication->aiArticle);
         $existingContent = (string) data_get($publication->request_payload, 'content', '');
 
-        if (preg_match('/<!-- pulsosur-gallery:start -->(.*?)<!-- pulsosur-gallery:end -->/s', $existingContent, $match)) {
-            $payload['content'] = trim((string) $payload['content'])."\n<!-- pulsosur-gallery:start -->{$match[1]}<!-- pulsosur-gallery:end -->";
+        foreach (['gallery', 'videos'] as $section) {
+            if (preg_match("/<!-- pulsosur-{$section}:start -->(.*?)<!-- pulsosur-{$section}:end -->/s", $existingContent, $match)) {
+                $payload['content'] = trim((string) $payload['content'])."\n<!-- pulsosur-{$section}:start -->{$match[1]}<!-- pulsosur-{$section}:end -->";
+            }
         }
 
         $publication->update([
@@ -249,6 +295,21 @@ class PublicationEngine
         return $figures === ''
             ? $content
             : trim($content)."\n<!-- pulsosur-gallery:start -->\n<div class=\"pulsosur-gallery\">\n{$figures}\n</div>\n<!-- pulsosur-gallery:end -->";
+    }
+
+    /** @param array<int, array{id:int, url:string, title:string, response:array<string,mixed>}> $uploads */
+    private function contentWithVideos(string $content, array $uploads): string
+    {
+        $content = preg_replace('/\s*<!-- pulsosur-videos:start -->.*?<!-- pulsosur-videos:end -->/s', '', $content) ?: $content;
+        $videos = collect($uploads)
+            ->filter(fn (array $video): bool => $video['url'] !== '')
+            ->map(fn (array $video): string => '<figure class="wp-block-video"><video controls src="'
+                .e($video['url']).'"></video></figure>')
+            ->implode("\n");
+
+        return $videos === ''
+            ? $content
+            : trim($content)."\n<!-- pulsosur-videos:start -->\n{$videos}\n<!-- pulsosur-videos:end -->";
     }
 
     /**
