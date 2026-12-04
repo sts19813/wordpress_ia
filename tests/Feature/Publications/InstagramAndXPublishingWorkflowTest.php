@@ -84,6 +84,7 @@ class InstagramAndXPublishingWorkflowTest extends TestCase
     public function test_article_with_generated_image_can_be_published_to_instagram(): void
     {
         Storage::fake('local');
+        Storage::fake('public');
         $imageUrl = null;
         Http::fake(function (Request $request) use (&$imageUrl) {
             if (str_ends_with($request->url(), '/media_publish')) {
@@ -128,20 +129,14 @@ class InstagramAndXPublishingWorkflowTest extends TestCase
         $this->assertSame('https://www.instagram.com/p/ABC123/', $publication->remote_url);
         $this->assertSame('publish_instagram_image', $publication->last_action);
         $this->assertNotNull($imageUrl);
-        $imageUrlParts = array_values(array_filter(explode('/', (string) parse_url($imageUrl, PHP_URL_PATH))));
-        $expiresAt = (int) $imageUrlParts[2];
-        $this->assertGreaterThanOrEqual(now()->addDays(6)->getTimestamp(), $expiresAt);
-        $mediaUrlBehindProxy = preg_replace('#^https?://[^/]+#', 'https://media-proxy.example', $imageUrl);
-        $mediaResponse = $this->get($mediaUrlBehindProxy)
-            ->assertOk()
-            ->assertHeader('Content-Type', 'image/jpeg');
-        $this->assertStringEndsWith('/imagen.jpg', parse_url($imageUrl, PHP_URL_PATH));
-        $this->assertStringStartsWith("\xFF\xD8", $mediaResponse->getContent());
-        $imageSize = getimagesizefromstring($mediaResponse->getContent());
+        $this->assertStringContainsString('/storage/instagram-media/'.$image->id.'.jpg', $imageUrl);
+        Storage::disk('public')->assertExists('instagram-media/'.$image->id.'.jpg');
+        $jpeg = Storage::disk('public')->get('instagram-media/'.$image->id.'.jpg');
+        $this->assertStringStartsWith("\xFF\xD8", $jpeg);
+        $imageSize = getimagesizefromstring($jpeg);
         $this->assertIsArray($imageSize);
         $this->assertGreaterThanOrEqual(0.8, $imageSize[0] / $imageSize[1]);
         $this->assertLessThanOrEqual(1.91, $imageSize[0] / $imageSize[1]);
-        $this->get(preg_replace('#/[a-f0-9]{64}/imagen\.jpg$#', '/'.str_repeat('0', 64).'/imagen.jpg', $mediaUrlBehindProxy))->assertForbidden();
         Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/media')
             && str_contains((string) $request['caption'], 'Artículo para redes'));
         $this->assertSame($image->id, $publication->ai_image_id);
@@ -206,6 +201,7 @@ class InstagramAndXPublishingWorkflowTest extends TestCase
     public function test_instagram_publishes_multiple_images_as_one_carousel(): void
     {
         Storage::fake('local');
+        Storage::fake('public');
         $childCount = 0;
         Http::fake(function (Request $request) use (&$childCount) {
             if (str_ends_with($request->url(), '/media_publish')) {
@@ -241,10 +237,13 @@ class InstagramAndXPublishingWorkflowTest extends TestCase
             'type' => AiImage::TYPE_VARIANT,
             'prompt' => 'Segunda imagen',
             'status' => AiImage::STATUS_GENERATED,
-            'file_path' => 'ai-images/segunda.jpg',
-            'mime_type' => 'image/jpeg',
+            'file_path' => 'ai-images/segunda.png',
+            'mime_type' => 'image/png',
         ]);
-        Storage::disk('local')->put($secondImage->file_path, "\xFF\xD8\xFF".str_repeat('a', 200));
+        Storage::disk('local')->put(
+            $secondImage->file_path,
+            base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='),
+        );
 
         $publication = app(PublicationService::class)->publishNow($profile, $article->fresh(), $firstImage);
 
@@ -261,6 +260,7 @@ class InstagramAndXPublishingWorkflowTest extends TestCase
     public function test_instagram_waits_for_media_and_retries_when_meta_reports_it_is_not_ready(): void
     {
         Storage::fake('local');
+        Storage::fake('public');
         Sleep::fake();
         $statusChecks = 0;
         $publishAttempts = 0;
@@ -327,6 +327,7 @@ class InstagramAndXPublishingWorkflowTest extends TestCase
     public function test_instagram_retries_a_media_url_rejected_by_meta_before_creating_the_container(): void
     {
         Storage::fake('local');
+        Storage::fake('public');
         Sleep::fake();
         $containerAttempts = 0;
         $mediaUrls = [];
