@@ -78,10 +78,14 @@ class InstagramImageTransformer
 
                 return $jpeg;
             } finally {
-                imagedestroy($target);
+                if (PHP_VERSION_ID < 80500) {
+                    imagedestroy($target);
+                }
             }
         } finally {
-            imagedestroy($source);
+            if (PHP_VERSION_ID < 80500) {
+                imagedestroy($source);
+            }
         }
     }
 
