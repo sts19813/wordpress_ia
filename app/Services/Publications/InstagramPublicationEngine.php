@@ -8,6 +8,7 @@ use App\Models\Publication;
 use App\Models\WordPressSite;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Sleep;
 use RuntimeException;
@@ -167,10 +168,10 @@ class InstagramPublicationEngine
     }
 
     /**
-     * @param \Illuminate\Support\Collection<int, AiImage> $images
+     * @param  Collection<int, AiImage>  $images
      * @return array{image_urls: array<int, string>, response: Response}
      */
-    private function createCarouselContainer(WordPressSite $profile, \Illuminate\Support\Collection $images, string $caption): array
+    private function createCarouselContainer(WordPressSite $profile, Collection $images, string $caption): array
     {
         $children = [];
         $imageUrls = [];
@@ -237,6 +238,22 @@ class InstagramPublicationEngine
 
     private function publication(WordPressSite $profile, AiArticle $article, ?AiImage $image): Publication
     {
+        $failedPublication = Publication::query()
+            ->where('wordpress_site_id', $profile->id)
+            ->where('ai_article_id', $article->id)
+            ->where('status', Publication::STATUS_FAILED)
+            ->latest('id')
+            ->first();
+
+        if ($failedPublication) {
+            $failedPublication->update([
+                'ai_image_id' => $image?->id,
+                'last_action' => 'retry_instagram',
+            ]);
+
+            return $failedPublication;
+        }
+
         return Publication::query()->firstOrCreate(
             [
                 'wordpress_site_id' => $profile->id,
@@ -251,8 +268,8 @@ class InstagramPublicationEngine
         );
     }
 
-    /** @return \Illuminate\Support\Collection<int, AiImage> */
-    private function imagesForPublication(AiArticle $article, ?AiImage $fallback): \Illuminate\Support\Collection
+    /** @return Collection<int, AiImage> */
+    private function imagesForPublication(AiArticle $article, ?AiImage $fallback): Collection
     {
         $images = $article->relationLoaded('images')
             ? $article->images
@@ -270,8 +287,8 @@ class InstagramPublicationEngine
             ->values();
     }
 
-    /** @return \Illuminate\Support\Collection<int, AiImage> */
-    private function videosForPublication(AiArticle $article, ?AiImage $fallback): \Illuminate\Support\Collection
+    /** @return Collection<int, AiImage> */
+    private function videosForPublication(AiArticle $article, ?AiImage $fallback): Collection
     {
         $media = $article->relationLoaded('images')
             ? $article->images

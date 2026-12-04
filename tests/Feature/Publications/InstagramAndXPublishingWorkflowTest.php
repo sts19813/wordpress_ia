@@ -119,12 +119,22 @@ class InstagramAndXPublishingWorkflowTest extends TestCase
             'instagram_api_version' => 'v24.0',
         ]);
         [$article, $image] = $this->articleWithImage($user);
+        $failedPublication = Publication::query()->create([
+            'user_id' => $user->id,
+            'wordpress_site_id' => $profile->id,
+            'ai_article_id' => $article->id,
+            'ai_image_id' => $image->id,
+            'status' => Publication::STATUS_FAILED,
+            'last_action' => 'publish_instagram_failed',
+            'error_message' => 'Meta no pudo descargar la imagen.',
+        ]);
 
         $this->actingAs($user)
             ->post(route('admin.publications.publish', $article), ['site_ids' => [$profile->id]])
             ->assertRedirect(route('admin.ai-articles.show', $article));
 
         $publication = Publication::query()->sole();
+        $this->assertSame($failedPublication->id, $publication->id);
         $this->assertSame(Publication::STATUS_PUBLISHED, $publication->status);
         $this->assertSame('https://www.instagram.com/p/ABC123/', $publication->remote_url);
         $this->assertSame('publish_instagram_image', $publication->last_action);

@@ -21,7 +21,12 @@
                 $hasImage = $image?->file_path && $image->status === 'generated';
                 $isReview = (bool) data_get($task->payload, 'requires_review');
                 $destinationCount = count(data_get($task->payload, 'publication_profile_ids', []));
-                $publications = $article?->publications ?? collect();
+                // A destination may have an older failed attempt followed by a
+                // successful retry. The card should reflect its current state.
+                $publications = ($article?->publications ?? collect())
+                    ->sortByDesc('id')
+                    ->unique('wordpress_site_id')
+                    ->values();
                 $publishedCount = $publications->where('status', 'published')->count();
                 $failedCount = $publications->where('status', 'failed')->count();
                 $canReview = auth()->user()->isAdmin() || $task->user_id === auth()->id();
