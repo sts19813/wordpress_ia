@@ -862,6 +862,61 @@ class QuickPostWorkflowTest extends TestCase
             ->assertDontSee('Nuevo desde URL');
     }
 
+    public function test_owner_can_retry_a_failed_destination_from_the_quick_post_history(): void
+    {
+        Http::fake([
+            'wp.test/wp-json/wp/v2/posts' => Http::response([
+                'id' => 321,
+                'link' => 'https://wp.test/nota-reintentada',
+                'status' => 'publish',
+            ], 201),
+        ]);
+
+        $user = User::factory()->create();
+        $destination = $this->publicationProfile($user, ['name' => 'Blog de prueba']);
+        $article = $user->aiArticles()->create([
+            'title' => 'Nota para reintentar',
+            'content' => '<p>Contenido listo para publicar.</p>',
+            'status' => AiArticle::STATUS_DRAFT,
+        ]);
+        Scheduler::query()->create([
+            'user_id' => $user->id,
+            'ai_article_id' => $article->id,
+            'type' => Scheduler::TYPE_QUICK_POST,
+            'name' => 'Post rápido',
+            'status' => Scheduler::STATUS_COMPLETED,
+            'progress' => 100,
+            'max_attempts' => 3,
+            'payload' => ['publication_profile_ids' => [$destination->id]],
+            'events' => [],
+        ]);
+        $publication = Publication::query()->create([
+            'user_id' => $user->id,
+            'wordpress_site_id' => $destination->id,
+            'ai_article_id' => $article->id,
+            'status' => Publication::STATUS_FAILED,
+            'last_action' => 'publish_failed',
+            'error_message' => 'rest_cannot_create',
+        ]);
+
+        $this->actingAs($user)
+            ->get(route('admin.quick-posts.index'))
+            ->assertOk()
+            ->assertSee('El usuario de WordPress no tiene permiso para crear entradas.')
+            ->assertSee(route('admin.quick-posts.publications.retry', $publication), false);
+
+        $this->actingAs($user)
+            ->post(route('admin.quick-posts.publications.retry', $publication))
+            ->assertRedirect(route('admin.quick-posts.index'))
+            ->assertSessionHas('status', 'Publicado correctamente en Blog de prueba.');
+
+        $this->assertDatabaseHas('publications', [
+            'id' => $publication->id,
+            'status' => Publication::STATUS_PUBLISHED,
+            'remote_url' => 'https://wp.test/nota-reintentada',
+        ]);
+    }
+
     public function test_history_is_paginated_in_groups_of_fifty(): void
     {
         $user = User::factory()->create();

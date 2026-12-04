@@ -87,6 +87,8 @@ Route::middleware(['auth', 'active', 'system.permission'])->prefix('admin')->nam
     Route::put('generar-post/{scheduler}/revision', [ManualPostController::class, 'updateReview'])->name('manual-posts.review.update');
     Route::post('generar-post/{scheduler}/publicar', [ManualPostController::class, 'publish'])->name('manual-posts.publish');
     Route::get('post-rapido', [QuickPostController::class, 'index'])->name('quick-posts.index');
+    Route::post('post-rapido/publicaciones/{publication}/reintentar', [QuickPostController::class, 'retryPublication'])
+        ->name('quick-posts.publications.retry');
     Route::get('medios-originales/{sourcePostMedia}', SourcePostMediaController::class)->name('source-post-media.file');
     Route::get('bitacora-fuentes', SourceScanLogController::class)->name('source-scan-logs.index');
     Route::delete('bitacora-fuentes', [SourceScanLogController::class, 'destroy'])->name('source-scan-logs.destroy');
