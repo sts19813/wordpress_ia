@@ -95,6 +95,17 @@
                                     <span class="fw-bold text-gray-900">Generar imágenes con IA</span>
                                 </label>
                                 <div id="manual-post-preview" class="manual-post-preview-grid mt-4"></div>
+                                <label class="manual-post-template-choice d-flex align-items-start gap-3 rounded border p-4 mt-4 cursor-pointer" data-social-template-option>
+                                    <span class="form-check form-switch form-check-custom form-check-solid mt-1"><input class="form-check-input" type="checkbox" name="social_template" value="1" id="social-template" @checked(old('social_template'))></span>
+                                    <span><span class="fw-bold text-gray-900 d-block">Plantilla informativa</span><span class="text-muted fs-8">Agrega titular y marca a la imagen para Facebook, Instagram y X.</span></span>
+                                </label>
+                                <div class="manual-post-template-preview d-none mt-4" id="social-template-preview-panel">
+                                    <label for="social-template-text" class="form-label fw-bold fs-8 mb-2">Texto en la imagen</label>
+                                    <textarea id="social-template-text" name="social_template_text" class="form-control form-control-solid" rows="3" maxlength="330" placeholder="Titular para la imagen">{{ old('social_template_text') }}</textarea>
+                                    <div class="form-text">Se crea una versión para cada empresa seleccionada, con su logo configurado.</div>
+                                    <div class="manual-post-template-canvas-wrap mt-4"><canvas id="social-template-canvas" width="1080" height="1080" aria-label="Vista previa de plantilla social"></canvas></div>
+                                    <div class="text-muted fs-8 mt-2" id="social-template-brand-note"></div>
+                                </div>
                             </div>
 
                             <div class="separator my-7"></div>
@@ -125,7 +136,7 @@
                                             $companyProfileIds = $company->publicationProfiles->pluck('id')->map(fn ($id) => (int) $id)->all();
                                             $companyChecked = in_array($company->id, $oldCompanyIds, true) || count(array_intersect($companyProfileIds, $oldPublicationProfileIds)) > 0;
                                         @endphp
-                                        <div class="manual-post-company rounded border p-4 mb-4" data-company-card="{{ $company->id }}">
+                                        <div class="manual-post-company rounded border p-4 mb-4" data-company-card="{{ $company->id }}" data-company-brand="{{ $company->name }}" data-company-logo="{{ $company->socialLogoUrl() }}">
                                             <label class="d-flex align-items-start gap-3 cursor-pointer mb-3">
                                                 <input class="form-check-input mt-1" type="checkbox" name="company_ids[]" value="{{ $company->id }}" data-company-toggle="{{ $company->id }}" @checked($companyChecked)>
                                                 <span class="min-w-0"><span class="fw-bold text-gray-900 d-block">{{ $company->name }}</span><span class="text-muted fs-8">{{ $company->publicationProfiles->count() }} destino(s) activo(s)</span></span>
@@ -264,6 +275,7 @@
 .manual-post-preview-item span { position: absolute; right: .35rem; bottom: .35rem; padding: .15rem .45rem; border-radius: .35rem; background: rgba(17, 24, 39, .76); color: #fff; font-size: .7rem; font-weight: 700; }
 .manual-post-choice:has(input:checked), .manual-post-company:has([data-company-toggle]:checked) { border-color: var(--bs-primary) !important; background: var(--bs-primary-light); }
 .manual-post-image-ai-choice:has(input:checked) { border-color: var(--bs-primary) !important; background: var(--bs-primary-light); }
+.manual-post-template-choice:has(input:checked) { border-color: var(--bs-success) !important; background: var(--bs-light-success); }.manual-post-template-preview { padding: 1rem; border: 1px solid var(--bs-gray-300); border-radius: .5rem; background: var(--bs-gray-100); }.manual-post-template-canvas-wrap { overflow: hidden; border-radius: .5rem; background: #182340; }.manual-post-template-canvas-wrap canvas { display: block; width: 100%; max-width: 360px; aspect-ratio: 1; height: auto; margin: 0 auto; }
 .manual-post-company, .manual-post-destination, .manual-post-choice { transition: border-color .18s ease, background-color .18s ease, box-shadow .18s ease; }
 .manual-post-destination:has(input:checked) { background: #fff; box-shadow: inset 0 0 0 1px var(--bs-primary); }
 .manual-post-destination-icon { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex: 0 0 36px; border-radius: 8px; color: #fff; font-size: 1rem; }
@@ -291,6 +303,12 @@ document.addEventListener('DOMContentLoaded', function () {
     const imageInput = document.getElementById('manual-post-images');
     const generateImageIfMissing = document.getElementById('generate-image-if-missing');
     const imageAiOption = document.querySelector('[data-image-ai-option]');
+    const socialTemplate = document.getElementById('social-template');
+    const socialTemplateOption = document.querySelector('[data-social-template-option]');
+    const socialTemplatePanel = document.getElementById('social-template-preview-panel');
+    const socialTemplateText = document.getElementById('social-template-text');
+    const socialTemplateCanvas = document.getElementById('social-template-canvas');
+    const socialTemplateBrandNote = document.getElementById('social-template-brand-note');
     const preview = document.getElementById('manual-post-preview');
     const urlInput = document.getElementById('quick-post-url');
     const urlWorkspace = document.querySelector('[data-mode-url-workspace]');
@@ -320,6 +338,48 @@ document.addEventListener('DOMContentLoaded', function () {
     const setHidden = (element, hidden) => element?.classList.toggle('d-none', hidden);
     const refreshCounter = () => { if (counter && textarea) counter.textContent = String(textarea.value.length); };
     const hasScheduledDate = () => Boolean(scheduledForInput?.value);
+    const selectedCompanyCard = () => companyToggles.find((input) => input.checked)?.closest('[data-company-card]') || null;
+    const firstLine = () => (textarea?.value || '').split(/\r?\n/).map((line) => line.trim()).find(Boolean) || '';
+    const firstImageFile = () => Array.from(imageInput?.files || []).find((file) => !file.type.startsWith('video/')) || null;
+    const templateText = () => (socialTemplateText?.value || '').trim() || firstLine() || 'Titular de la publicación';
+    const wrapCanvasText = (context, value, maxWidth) => {
+        const words = value.split(/\s+/).filter(Boolean); const lines = []; let line = '';
+        words.forEach((word) => { const candidate = (line + ' ' + word).trim(); if (line && context.measureText(candidate).width > maxWidth) { lines.push(line); line = word; } else line = candidate; });
+        if (line) lines.push(line); return lines.slice(0, 5);
+    };
+    const drawTemplatePreview = () => {
+        if (!socialTemplateCanvas || !socialTemplate?.checked) return;
+        const context = socialTemplateCanvas.getContext('2d'); if (!context) return;
+        const card = selectedCompanyCard(); const brand = card?.dataset.companyBrand || 'Marca'; const logoUrl = card?.dataset.companyLogo || '';
+        const render = (source) => {
+            context.clearRect(0, 0, 1080, 1080);
+            context.fillStyle = '#243865'; context.fillRect(0, 0, 1080, 1080);
+            if (source) {
+                const scale = Math.max(1080 / source.width, 1080 / source.height); const width = source.width * scale; const height = source.height * scale;
+                context.drawImage(source, (1080 - width) / 2, (1080 - height) / 2, width, height);
+            } else {
+                const gradient = context.createLinearGradient(0, 0, 1080, 1080); gradient.addColorStop(0, '#32507d'); gradient.addColorStop(1, '#111827'); context.fillStyle = gradient; context.fillRect(0, 0, 1080, 1080);
+            }
+            const overlay = context.createLinearGradient(0, 650, 0, 1080); overlay.addColorStop(0, 'rgba(0,0,0,.08)'); overlay.addColorStop(1, 'rgba(0,0,0,.72)'); context.fillStyle = overlay; context.fillRect(0, 650, 1080, 430);
+            context.fillStyle = '#0b265e'; context.beginPath(); context.roundRect(650, 42, 388, 126, 42); context.fill();
+            const drawBrand = (logo) => { if (logo) { const scale = Math.min(344 / logo.width, 90 / logo.height); const width = logo.width * scale; const height = logo.height * scale; context.drawImage(logo, 672 + (344 - width) / 2, 60 + (90 - height) / 2, width, height); } else { context.fillStyle = '#fff'; context.font = '700 32px Arial, sans-serif'; context.textAlign = 'center'; context.fillText(brand, 844, 117); } };
+            if (logoUrl) { const logo = new Image(); logo.onload = () => drawBrand(logo); logo.onerror = () => drawBrand(null); logo.src = logoUrl; } else drawBrand(null);
+            const lines = wrapCanvasText(context, templateText(), 950); let fontSize = 48; context.textAlign = 'center'; context.textBaseline = 'alphabetic';
+            while (fontSize > 30) { context.font = '700 ' + fontSize + 'px Arial, sans-serif'; if (wrapCanvasText(context, templateText(), 950).length <= 5) break; fontSize -= 2; }
+            const headline = wrapCanvasText(context, templateText(), 950); const lineHeight = fontSize * 1.22; const startY = 1012 - ((headline.length - 1) * lineHeight);
+            headline.forEach((line, index) => { const y = startY + (index * lineHeight); context.fillStyle = 'rgba(0,0,0,.7)'; context.fillText(line, 543, y + 3); context.fillStyle = '#fff'; context.fillText(line, 540, y); });
+            if (socialTemplateBrandNote) socialTemplateBrandNote.textContent = card ? (logoUrl ? 'Vista previa para ' + brand + '.' : 'Vista previa para ' + brand + '. Configura su logo en Empresas para usarlo aquí.') : 'Selecciona una empresa para ver su marca.';
+        };
+        const file = firstImageFile(); if (!file) { render(null); return; }
+        const source = new Image(); const url = URL.createObjectURL(file); source.onload = () => { render(source); URL.revokeObjectURL(url); }; source.onerror = () => { render(null); URL.revokeObjectURL(url); }; source.src = url;
+    };
+    const syncSocialTemplate = () => {
+        const enabled = Boolean(socialTemplate?.checked) && mode !== 'url';
+        setHidden(socialTemplatePanel, !enabled); if (socialTemplateText) socialTemplateText.disabled = !enabled;
+        if (socialTemplate) socialTemplate.disabled = mode === 'url';
+        if (socialTemplateOption) socialTemplateOption.classList.toggle('d-none', mode === 'url');
+        if (enabled) drawTemplatePreview();
+    };
     const setButton = (busy) => {
         submitButtons.forEach((submitButton) => {
             submitButton.disabled = busy
@@ -348,6 +408,7 @@ document.addEventListener('DOMContentLoaded', function () {
             profileSelect.required = true;
         }
         if (aiProfileLabel) aiProfileLabel.textContent = 'Perfil de generación';
+        syncSocialTemplate();
     };
     const setMode = (nextMode) => {
         mode = nextMode;
@@ -364,11 +425,12 @@ document.addEventListener('DOMContentLoaded', function () {
         if (directSubmitButton) directSubmitButton.disabled = mode === 'url';
         syncPublicationOptions();
     };
-    const syncCompany = (companyId, checked) => destinationChecks.filter((input) => Number(input.dataset.companyDestination) === Number(companyId)).forEach((input) => { input.checked = checked; });
+    const syncCompany = (companyId, checked) => { destinationChecks.filter((input) => Number(input.dataset.companyDestination) === Number(companyId)).forEach((input) => { input.checked = checked; }); drawTemplatePreview(); };
     const syncCompanyFromDestinations = (companyId) => {
         const destinations = destinationChecks.filter((input) => Number(input.dataset.companyDestination) === Number(companyId));
         const toggle = companyToggles.find((input) => Number(input.dataset.companyToggle) === Number(companyId));
         if (toggle) toggle.checked = destinations.length > 0 && destinations.some((input) => input.checked);
+        drawTemplatePreview();
     };
     const swalError = (title, message) => Swal.fire({ icon: 'error', title, text: message || 'No fue posible continuar. Intenta nuevamente.' });
     const encodeUtf8ForTransport = (value) => {
@@ -434,13 +496,18 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     };
 
-    textarea?.addEventListener('input', refreshCounter);
+    textarea?.addEventListener('input', () => { refreshCounter(); drawTemplatePreview(); });
     scheduledForInput?.addEventListener('change', () => syncPublicationOptions());
     modeButtons.forEach((item) => item.addEventListener('click', () => setMode(item.dataset.postMode)));
     generateImageIfMissing?.addEventListener('change', syncPublicationOptions);
+    socialTemplate?.addEventListener('change', () => {
+        if (socialTemplate.checked && socialTemplateText && !socialTemplateText.value.trim()) socialTemplateText.value = firstLine();
+        syncSocialTemplate();
+    });
+    socialTemplateText?.addEventListener('input', drawTemplatePreview);
     companyToggles.forEach((toggle) => toggle.addEventListener('change', () => syncCompany(toggle.dataset.companyToggle, toggle.checked)));
     destinationChecks.forEach((input) => input.addEventListener('change', () => syncCompanyFromDestinations(input.dataset.companyDestination)));
-    selectAll?.addEventListener('click', () => { const shouldCheck = destinationChecks.some((input) => !input.checked); companyToggles.forEach((input) => { input.checked = shouldCheck; }); destinationChecks.forEach((input) => { input.checked = shouldCheck; }); });
+    selectAll?.addEventListener('click', () => { const shouldCheck = destinationChecks.some((input) => !input.checked); companyToggles.forEach((input) => { input.checked = shouldCheck; }); destinationChecks.forEach((input) => { input.checked = shouldCheck; }); drawTemplatePreview(); });
     imageInput?.addEventListener('change', () => {
         const files = Array.from(imageInput.files || []).slice(0, 8); preview.innerHTML = '';
         if ((imageInput.files || []).length > 8) { const transfer = new DataTransfer(); files.forEach((file) => transfer.items.add(file)); imageInput.files = transfer.files; }
@@ -449,6 +516,7 @@ document.addEventListener('DOMContentLoaded', function () {
         imageInput.setCustomValidity(videoFiles.length > 1 ? 'Agrega un solo video por publicación.' : '');
         selectedFiles.forEach((file, index) => { const item = document.createElement('div'); const media = document.createElement(file.type.startsWith('video/') ? 'video' : 'img'); const label = document.createElement('span'); item.className = 'manual-post-preview-item'; media.src = URL.createObjectURL(file); if (media instanceof HTMLVideoElement) { media.muted = true; media.playsInline = true; media.controls = true; media.onloadeddata = () => URL.revokeObjectURL(media.src); } else { media.alt = ''; media.onload = () => URL.revokeObjectURL(media.src); } label.textContent = file.type.startsWith('video/') ? 'Video' : String(index + 1); item.append(media, label); preview.appendChild(item); });
         syncPublicationOptions();
+        drawTemplatePreview();
     });
     audioInput?.addEventListener('change', () => transcribeAudio(audioInput.files?.[0]));
     recordButton?.addEventListener('click', async () => {
@@ -524,7 +592,7 @@ document.addEventListener('DOMContentLoaded', function () {
             reviewForm.submit();
         });
     }
-    refreshCounter(); setMode(mode);
+    refreshCounter(); setMode(mode); syncSocialTemplate();
 });
 </script>
 @endpush

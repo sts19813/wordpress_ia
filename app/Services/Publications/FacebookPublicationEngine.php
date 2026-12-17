@@ -7,6 +7,7 @@ use App\Models\AiImage;
 use App\Models\Publication;
 use App\Models\WordPressSite;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Throwable;
@@ -208,15 +209,18 @@ class FacebookPublicationEngine
         return 'https://www.facebook.com/'.trim((string) $profile->facebook_page_id).'/posts/'.$postId;
     }
 
-    /** @return \Illuminate\Support\Collection<int, AiImage> */
-    private function imagesForPublication(AiArticle $article, ?AiImage $fallback): \Illuminate\Support\Collection
+    /** @return Collection<int, AiImage> */
+    private function imagesForPublication(AiArticle $article, ?AiImage $fallback): Collection
     {
-        $images = $article->relationLoaded('images')
+        $isSocialTemplate = data_get($fallback?->source_context, 'origin') === 'social_template';
+        $images = $isSocialTemplate
+            ? collect([$fallback])
+            : ($article->relationLoaded('images')
             ? $article->images
-            : $article->images()->where('status', AiImage::STATUS_GENERATED)->get();
+            : $article->images()->where('status', AiImage::STATUS_GENERATED)->get());
 
         return collect($images)
-            ->when($fallback && ! $images->contains('id', $fallback->id), fn ($collection) => $collection->prepend($fallback))
+            ->when(! $isSocialTemplate && $fallback && ! $images->contains('id', $fallback->id), fn ($collection) => $collection->prepend($fallback))
             ->filter(fn (AiImage $candidate): bool => $candidate->status === AiImage::STATUS_GENERATED
                 && filled($candidate->file_path)
                 && $candidate->type !== AiImage::TYPE_VIDEO
@@ -227,8 +231,8 @@ class FacebookPublicationEngine
             ->values();
     }
 
-    /** @return \Illuminate\Support\Collection<int, AiImage> */
-    private function videosForPublication(AiArticle $article, ?AiImage $fallback): \Illuminate\Support\Collection
+    /** @return Collection<int, AiImage> */
+    private function videosForPublication(AiArticle $article, ?AiImage $fallback): Collection
     {
         $media = $article->relationLoaded('images')
             ? $article->images

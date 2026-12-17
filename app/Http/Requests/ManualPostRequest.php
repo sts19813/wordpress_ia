@@ -3,8 +3,8 @@
 namespace App\Http\Requests;
 
 use App\Models\WordPressSite;
-use Illuminate\Support\Carbon;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 
@@ -31,6 +31,8 @@ class ManualPostRequest extends FormRequest
             'publish_as_is' => $this->boolean('publish_as_is'),
             'schedule_direct' => $this->boolean('schedule_direct'),
             'generate_image_if_missing' => $this->boolean('generate_image_if_missing'),
+            'social_template' => $this->boolean('social_template'),
+            'social_template_text' => trim((string) $this->input('social_template_text')),
             'publish_without_review' => $this->boolean('publish_without_review'),
             'company_ids' => array_values(array_unique(array_map('intval', (array) $this->input('company_ids', [])))),
             'publication_profile_ids' => array_values(array_unique(array_map('intval', (array) $this->input('publication_profile_ids', [])))),
@@ -50,6 +52,13 @@ class ManualPostRequest extends FormRequest
                 'after:now',
             ],
             'generate_image_if_missing' => ['boolean'],
+            'social_template' => ['boolean'],
+            'social_template_text' => [
+                Rule::requiredIf(fn (): bool => $this->boolean('social_template')),
+                'nullable',
+                'string',
+                'max:330',
+            ],
             'ai_prompt_profile_id' => [
                 $this->needsAiProfile() ? 'required' : 'nullable',
                 'integer',
@@ -117,6 +126,14 @@ class ManualPostRequest extends FormRequest
                 if (! $this->publishesAsIs()) {
                     $validator->errors()->add('images', 'Los videos se publican sin IA. Usa “Publicar sin IA” para conservar el video original.');
                 }
+            }
+
+            if ($this->usesSocialTemplate() && $videos->isNotEmpty() && $videos->count() === count($this->file('images', []))) {
+                $validator->errors()->add('images', 'La plantilla social necesita al menos una imagen; no puede crearse sólo con video.');
+            }
+
+            if ($this->usesSocialTemplate() && $this->schedulesDirectPublication() && count($this->file('images', [])) === 0) {
+                $validator->errors()->add('images', 'Para programar una plantilla social, agrega una imagen base.');
             }
 
             if ($profileIds === [] && $this->publishesAsIs() && $companyIds !== []) {
@@ -220,15 +237,27 @@ class ManualPostRequest extends FormRequest
     public function generatesImageIfMissing(): bool
     {
         return ! $this->schedulesDirectPublication()
-            && $this->boolean('generate_image_if_missing')
+            && ($this->boolean('generate_image_if_missing') || $this->usesSocialTemplate())
             && count($this->file('images', [])) === 0;
+    }
+
+    public function usesSocialTemplate(): bool
+    {
+        return $this->boolean('social_template');
+    }
+
+    public function socialTemplateText(): ?string
+    {
+        return $this->usesSocialTemplate()
+            ? trim((string) $this->validated('social_template_text'))
+            : null;
     }
 
     private function needsAiProfile(): bool
     {
         return ! $this->isDirectSubmissionRequested()
             || (! $this->schedulesDirectPublication()
-                && $this->boolean('generate_image_if_missing')
+                && ($this->boolean('generate_image_if_missing') || $this->usesSocialTemplate())
                 && count($this->file('images', [])) === 0);
     }
 

@@ -121,6 +121,8 @@ class ManualPostController extends Controller
                 $companyIds,
                 $request->generatesImageIfMissing() ? $profile : null,
                 $request->scheduledFor(),
+                $request->usesSocialTemplate(),
+                $request->socialTemplateText(),
             );
         } else {
             $task = $this->scheduler->createManualPostTask(
@@ -131,6 +133,8 @@ class ManualPostController extends Controller
                 $companyIds,
                 ! $request->publishesWithoutReview(),
                 $request->generatesImageIfMissing(),
+                $request->usesSocialTemplate(),
+                $request->socialTemplateText(),
             );
         }
 

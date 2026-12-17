@@ -1,6 +1,6 @@
 @php($isEdit = $company->exists)
 
-<form method="POST" action="{{ $isEdit ? route('admin.companies.update', $company) : route('admin.companies.store') }}">
+<form method="POST" action="{{ $isEdit ? route('admin.companies.update', $company) : route('admin.companies.store') }}" enctype="multipart/form-data">
     @csrf
     @if ($isEdit) @method('PUT') @endif
 
@@ -16,6 +16,19 @@
                 <label class="form-label">Descripción</label>
                 <textarea name="description" rows="4" class="form-control form-control-solid @error('description') is-invalid @enderror" maxlength="2000" placeholder="Notas internas para identificar la marca, cliente o unidad editorial.">{{ old('description', $company->description) }}</textarea>
                 @error('description')<div class="invalid-feedback">{{ $message }}</div>@enderror
+            </div>
+            <div class="mb-7">
+                <label for="company-social-logo" class="form-label">Logo para plantillas sociales</label>
+                <div class="d-flex align-items-center gap-4">
+                    @if ($company->socialLogoUrl())
+                        <img src="{{ $company->socialLogoUrl() }}" alt="Logo actual" class="rounded border bg-light" style="width: 150px; height: 72px; object-fit: contain;">
+                    @endif
+                    <div class="flex-grow-1">
+                        <input id="company-social-logo" type="file" name="social_logo" accept="image/jpeg,image/png,image/webp" class="form-control form-control-solid @error('social_logo') is-invalid @enderror">
+                        <div class="form-text">PNG, JPG o WebP. Se usará únicamente en las imágenes para redes de esta empresa.</div>
+                        @error('social_logo')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                    </div>
+                </div>
             </div>
             <label class="form-check form-switch form-check-custom form-check-solid">
                 <input type="hidden" name="active" value="0">

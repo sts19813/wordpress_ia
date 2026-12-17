@@ -30,6 +30,7 @@ class CompanyRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:2000'],
+            'social_logo' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'active' => ['boolean'],
         ];
     }

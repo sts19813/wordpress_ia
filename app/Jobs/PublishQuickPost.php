@@ -3,9 +3,12 @@
 namespace App\Jobs;
 
 use App\Models\AiArticle;
+use App\Models\AiImage;
+use App\Models\Company;
 use App\Models\Publication;
 use App\Models\Scheduler;
 use App\Models\WordPressSite;
+use App\Services\Images\SocialTemplateImageService;
 use App\Services\PublicationService;
 use App\Services\SchedulerService;
 use Illuminate\Bus\Queueable;
@@ -14,6 +17,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Collection;
 use RuntimeException;
 use Throwable;
 
@@ -42,8 +46,11 @@ class PublishQuickPost implements ShouldBeUnique, ShouldQueue
         return (string) $this->taskId;
     }
 
-    public function handle(PublicationService $publications, SchedulerService $scheduler): void
-    {
+    public function handle(
+        PublicationService $publications,
+        SchedulerService $scheduler,
+        ?SocialTemplateImageService $socialTemplates = null,
+    ): void {
         $task = Scheduler::query()
             ->with(['user', 'article.images'])
             ->findOrFail($this->taskId);
@@ -53,7 +60,7 @@ class PublishQuickPost implements ShouldBeUnique, ShouldQueue
         }
 
         try {
-            $this->publish($task, $publications, $scheduler);
+            $this->publish($task, $publications, $scheduler, $socialTemplates ?: app(SocialTemplateImageService::class));
         } catch (Throwable $exception) {
             $this->handleFailure($task, $scheduler, $exception);
         }
@@ -75,6 +82,7 @@ class PublishQuickPost implements ShouldBeUnique, ShouldQueue
         Scheduler $task,
         PublicationService $publications,
         SchedulerService $scheduler,
+        SocialTemplateImageService $socialTemplates,
     ): void {
         $user = $task->user;
         $article = $task->article;
@@ -97,6 +105,7 @@ class PublishQuickPost implements ShouldBeUnique, ShouldQueue
             ->whereIn('id', $profileIds)
             ->where('active', true)
             ->where('status', WordPressSite::STATUS_ACTIVE)
+            ->with('company:id,name,social_logo_path')
             ->get()
             ->sortBy(fn (WordPressSite $profile) => $profile->isSocial() ? 1 : 0)
             ->values();
@@ -112,6 +121,7 @@ class PublishQuickPost implements ShouldBeUnique, ShouldQueue
         $successful = collect();
         $failed = collect();
         $image = $article->mainImage();
+        $templateImages = $this->createSocialTemplates($task, $article, $profiles, $socialTemplates, $scheduler);
 
         foreach ($profiles as $profile) {
             $existing = Publication::query()
@@ -133,7 +143,10 @@ class PublishQuickPost implements ShouldBeUnique, ShouldQueue
                 min(99, 92 + $successful->count() + $failed->count()),
                 'Enviando el post a '.$profile->typeLabel().' “'.$profile->name.'”.',
             );
-            $publication = $publications->publishNow($profile, $article, $image);
+            $publicationImage = $profile->isSocial()
+                ? ($templateImages[$profile->company_id] ?? $image)
+                : $image;
+            $publication = $publications->publishNow($profile, $article, $publicationImage);
             $task->update(['publication_id' => $publication->id]);
 
             if ($publication->isSuccessful()) {
@@ -185,5 +198,45 @@ class PublishQuickPost implements ShouldBeUnique, ShouldQueue
         }
 
         throw $exception;
+    }
+
+    /**
+     * @param  Collection<int, WordPressSite>  $profiles
+     * @return array<int, AiImage>
+     */
+    private function createSocialTemplates(
+        Scheduler $task,
+        AiArticle $article,
+        Collection $profiles,
+        SocialTemplateImageService $socialTemplates,
+        SchedulerService $scheduler,
+    ): array {
+        if (! (bool) data_get($task->payload, 'social_template')) {
+            return [];
+        }
+
+        $text = trim((string) data_get($task->payload, 'social_template_text')) ?: $article->title;
+        $companies = $profiles
+            ->filter(fn (WordPressSite $profile): bool => $profile->isSocial() && $profile->company_id)
+            ->map(fn (WordPressSite $profile): ?Company => $profile->company)
+            ->filter()
+            ->unique('id');
+        $images = [];
+
+        foreach ($companies as $company) {
+            try {
+                $image = $socialTemplates->createForCompany($article, $company, $text);
+
+                if ($image) {
+                    $images[$company->id] = $image;
+                } else {
+                    $scheduler->addEvent($task, 'warning', "No se pudo crear la plantilla para {$company->name}: falta una imagen base.");
+                }
+            } catch (Throwable $exception) {
+                $scheduler->addEvent($task, 'warning', "No se pudo crear la plantilla para {$company->name}: {$exception->getMessage()}");
+            }
+        }
+
+        return $images;
     }
 }

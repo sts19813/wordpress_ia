@@ -102,6 +102,8 @@ class SchedulerService
         array $companyIds = [],
         bool $requiresReview = true,
         bool $generateImageIfMissing = false,
+        bool $socialTemplate = false,
+        ?string $socialTemplateText = null,
     ): Scheduler {
         $publicationProfileIds = array_values(array_unique(array_map('intval', $publicationProfileIds)));
         $companyIds = array_values(array_unique(array_map('intval', $companyIds)));
@@ -123,6 +125,8 @@ class SchedulerService
                 'origin' => 'manual_post',
                 'image_mode' => $imageMode,
                 'generate_image' => ! $hasOriginalImages && $generateImageIfMissing,
+                'social_template' => $socialTemplate,
+                'social_template_text' => $socialTemplateText,
                 'company_id' => count($companyIds) === 1 ? $companyIds[0] : null,
                 'company_ids' => $companyIds,
                 'publication_profile_ids' => $publicationProfileIds,
@@ -153,6 +157,8 @@ class SchedulerService
         array $companyIds = [],
         ?AiPromptProfile $imageProfile = null,
         ?Carbon $scheduledFor = null,
+        bool $socialTemplate = false,
+        ?string $socialTemplateText = null,
     ): Scheduler {
         $publicationProfileIds = array_values(array_unique(array_map('intval', $publicationProfileIds)));
         $companyIds = array_values(array_unique(array_map('intval', $companyIds)));
@@ -178,6 +184,8 @@ class SchedulerService
                 'profile_id' => $imageProfile?->id,
                 'image_mode' => $sourcePost->media()->exists() ? 'original' : ($generateImage ? 'generate' : 'none'),
                 'generate_image' => $generateImage,
+                'social_template' => $socialTemplate,
+                'social_template_text' => $socialTemplateText,
                 'company_id' => count($companyIds) === 1 ? $companyIds[0] : null,
                 'company_ids' => $companyIds,
                 'publication_profile_ids' => $publicationProfileIds,

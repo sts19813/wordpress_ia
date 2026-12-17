@@ -12,6 +12,8 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 class CompanyController extends Controller
 {
@@ -42,7 +44,10 @@ class CompanyController extends Controller
 
     public function store(CompanyRequest $request): RedirectResponse
     {
-        $company = $request->user()->companies()->create($request->validated());
+        $attributes = $request->validated();
+        unset($attributes['social_logo']);
+        $company = $request->user()->companies()->create($attributes);
+        $this->storeSocialLogo($company, $request);
 
         return redirect()->route('admin.companies.index')
             ->with('status', "Empresa {$company->name} creada correctamente.");
@@ -68,7 +73,10 @@ class CompanyController extends Controller
 
     public function update(CompanyRequest $request, Company $company): RedirectResponse
     {
-        $company->update($request->validated());
+        $attributes = $request->validated();
+        unset($attributes['social_logo']);
+        $company->update($attributes);
+        $this->storeSocialLogo($company, $request);
 
         return redirect()->route('admin.companies.edit', ['company' => $company, 'tab' => 'general'])
             ->with('status', 'Empresa actualizada correctamente.');
@@ -150,5 +158,28 @@ class CompanyController extends Controller
         $company->delete();
 
         return redirect()->route('admin.companies.index')->with('status', 'Empresa eliminada correctamente.');
+    }
+
+    private function storeSocialLogo(Company $company, CompanyRequest $request): void
+    {
+        $logo = $request->file('social_logo');
+
+        if (! $logo) {
+            return;
+        }
+
+        $extension = strtolower($logo->extension() ?: $logo->getClientOriginalExtension() ?: 'png');
+        $path = $logo->storeAs(
+            "company-logos/{$company->id}",
+            Str::uuid().'.'.$extension,
+            'public',
+        );
+
+        $previousPath = $company->social_logo_path;
+        $company->update(['social_logo_path' => $path]);
+
+        if (filled($previousPath) && $previousPath !== $path) {
+            Storage::disk('public')->delete($previousPath);
+        }
     }
 }
