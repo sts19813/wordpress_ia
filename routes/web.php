@@ -82,6 +82,7 @@ Route::middleware(['auth', 'active', 'system.permission'])->prefix('admin')->nam
     Route::get('noticias', [NewsController::class, 'index'])->name('news.index');
     Route::get('generar-post', [ManualPostController::class, 'create'])->name('manual-posts.create');
     Route::post('generar-post', [ManualPostController::class, 'store'])->name('manual-posts.store');
+    Route::post('generar-post/plantilla', [ManualPostController::class, 'previewTemplate'])->name('manual-posts.template');
     Route::post('generar-post/url', [ManualPostController::class, 'storeUrl'])->name('manual-posts.store-url');
     Route::post('generar-post/transcribir', [ManualPostController::class, 'transcribe'])->name('manual-posts.transcribe');
     Route::put('generar-post/{scheduler}/revision', [ManualPostController::class, 'updateReview'])->name('manual-posts.review.update');

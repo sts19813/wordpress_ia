@@ -49,7 +49,9 @@ class Company extends Model
             return Storage::disk('public')->url($this->social_logo_path);
         }
 
-        return $this->isPulsosur() ? asset('assets/img/pulsosur-logo.png') : null;
+        $logo = $this->bundledSocialLogo();
+
+        return $logo ? asset($logo) : null;
     }
 
     public function socialLogoAbsolutePath(): ?string
@@ -58,13 +60,26 @@ class Company extends Model
             return Storage::disk('public')->path($this->social_logo_path);
         }
 
-        $pulsosurLogo = public_path('assets/img/pulsosur-logo.png');
+        $logo = $this->bundledSocialLogo();
 
-        return $this->isPulsosur() && is_file($pulsosurLogo) ? $pulsosurLogo : null;
+        return $logo ? public_path($logo) : null;
     }
 
-    private function isPulsosur(): bool
+    private function bundledSocialLogo(): ?string
     {
-        return str_contains(Str::lower((string) $this->name), 'pulsosur');
+        // Exact aliases only. "pulsorsur" is the original company name in production.
+        $filename = match (Str::slug((string) $this->name)) {
+            'pulsorsur', 'pulsosur', 'pulso-sur', 'pulso-sur-noticias' => 'pulso-sur.png',
+            'noticias-puerto-morelos' => 'puerto-morelos.png',
+            'web-tulum-noticias', 'webtulum-noticias' => 'web-tulum.png',
+            'cancun-news', 'cancunews' => 'cancunews.png',
+            '5avnews', '5av-news' => '5avnews.png',
+            'yucatan-noticias' => 'yucatan-noticias.jpg',
+            'noticias-campeche' => 'noticias-campeche.jpg',
+            'tramafax-politico' => 'tramafax-politico.jpg',
+            default => null,
+        };
+
+        return $filename ? 'assets/img/brands/'.$filename : null;
     }
 }

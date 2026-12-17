@@ -119,6 +119,16 @@ class PublicationEngineTest extends TestCase
         Storage::disk('local')->put($main->file_path, 'main-image');
         Storage::disk('local')->put($second->file_path, 'second-image');
 
+        $template = $article->images()->create([
+            'type' => AiImage::TYPE_VARIANT,
+            'prompt' => 'Solo para redes',
+            'model' => 'social-template',
+            'status' => AiImage::STATUS_GENERATED,
+            'file_path' => 'ai-images/plantilla.jpg',
+            'mime_type' => 'image/jpeg',
+        ]);
+        Storage::disk('local')->put($template->file_path, 'social-only');
+
         $publication = app(PublicationService::class)->publishNow($site, $article, $main);
 
         $this->assertSame(Publication::STATUS_PUBLISHED, $publication->status);

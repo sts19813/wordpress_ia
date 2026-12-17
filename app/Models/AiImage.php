@@ -93,6 +93,11 @@ class AiImage extends Model
         return self::statusOptions()[$this->status] ?? $this->status;
     }
 
+    public function isSocialTemplate(): bool
+    {
+        return $this->model === 'social-template' || data_get($this->source_context, 'origin') === 'social_template';
+    }
+
     public function article(): BelongsTo
     {
         return $this->belongsTo(AiArticle::class, 'ai_article_id');

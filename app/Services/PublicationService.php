@@ -135,6 +135,12 @@ class PublicationService
 
     public function publishNow(WordPressSite $site, AiArticle $article, ?AiImage $image = null): Publication
     {
+        if ($image?->isSocialTemplate() && (! $site->isSocial()
+            || data_get($image->source_context, 'template.company_id') !== $site->company_id
+            || $image->ai_article_id !== $article->id)) {
+            $image = $article->mainImage();
+        }
+
         if ($site->isFacebookPage()) {
             return $this->facebook->publishNow($site, $article, $image);
         }
@@ -167,6 +173,7 @@ class PublicationService
 
         $images = $publication->aiArticle->images
             ->filter(fn (AiImage $candidate): bool => $candidate->status === AiImage::STATUS_GENERATED
+                && ! $candidate->isSocialTemplate()
                 && filled($candidate->file_path)
                 && $candidate->type !== AiImage::TYPE_VIDEO
                 && ! str_starts_with((string) $candidate->mime_type, 'video/')

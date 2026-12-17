@@ -102,9 +102,10 @@
                                 <div class="manual-post-template-preview d-none mt-4" id="social-template-preview-panel">
                                     <label for="social-template-text" class="form-label fw-bold fs-8 mb-2">Texto en la imagen</label>
                                     <textarea id="social-template-text" name="social_template_text" class="form-control form-control-solid" rows="3" maxlength="330" placeholder="Titular para la imagen">{{ old('social_template_text') }}</textarea>
-                                    <div class="form-text">Se crea una versión para cada empresa seleccionada, con su logo configurado.</div>
+                                    <label for="social-template-company" class="form-label fw-bold fs-8 mt-4">Vista previa por empresa</label>
+                                    <select class="form-select form-select-solid" id="social-template-company"></select>
                                     <div class="manual-post-template-canvas-wrap mt-4"><canvas id="social-template-canvas" width="1080" height="1080" aria-label="Vista previa de plantilla social"></canvas></div>
-                                    <div class="text-muted fs-8 mt-2" id="social-template-brand-note"></div>
+                                    <div class="text-muted fs-8 mt-2" id="social-template-brand-note" role="status"></div>
                                 </div>
                             </div>
 
@@ -154,7 +155,7 @@
                                                             $destinationChecked = in_array($publicationProfile->id, $oldPublicationProfileIds, true) || (in_array($company->id, $oldCompanyIds, true) && $oldPublicationProfileIds === []);
                                                         @endphp
                                                         <label class="manual-post-destination d-flex align-items-center gap-3 rounded p-3 cursor-pointer">
-                                                            <input class="form-check-input" type="checkbox" name="publication_profile_ids[]" value="{{ $publicationProfile->id }}" data-company-destination="{{ $company->id }}" @checked($destinationChecked)>
+                                                            <input class="form-check-input" type="checkbox" name="publication_profile_ids[]" value="{{ $publicationProfile->id }}" data-company-destination="{{ $company->id }}" data-social="{{ (int) $publicationProfile->isSocial() }}" @checked($destinationChecked)>
                                                             <span class="manual-post-destination-icon {{ $destinationClass }}">@if ($publicationProfile->isFacebookPage())<i class="ki-outline ki-facebook"></i>@elseif ($publicationProfile->isInstagram())<i class="ki-outline ki-instagram"></i>@elseif ($publicationProfile->isX())<strong>X</strong>@else<strong>W</strong>@endif</span>
                                                             <span class="min-w-0 flex-grow-1"><span class="fw-semibold text-gray-900 d-block">{{ $publicationProfile->name }}</span><span class="text-muted fs-8 d-block text-truncate">{{ $publicationProfile->typeLabel() }}</span></span>
                                                         </label>
@@ -275,7 +276,7 @@
 .manual-post-preview-item span { position: absolute; right: .35rem; bottom: .35rem; padding: .15rem .45rem; border-radius: .35rem; background: rgba(17, 24, 39, .76); color: #fff; font-size: .7rem; font-weight: 700; }
 .manual-post-choice:has(input:checked), .manual-post-company:has([data-company-toggle]:checked) { border-color: var(--bs-primary) !important; background: var(--bs-primary-light); }
 .manual-post-image-ai-choice:has(input:checked) { border-color: var(--bs-primary) !important; background: var(--bs-primary-light); }
-.manual-post-template-choice:has(input:checked) { border-color: var(--bs-success) !important; background: var(--bs-light-success); }.manual-post-template-preview { padding: 1rem; border: 1px solid var(--bs-gray-300); border-radius: .5rem; background: var(--bs-gray-100); }.manual-post-template-canvas-wrap { overflow: hidden; border-radius: .5rem; background: #182340; }.manual-post-template-canvas-wrap canvas { display: block; width: 100%; max-width: 360px; aspect-ratio: 1; height: auto; margin: 0 auto; }
+.manual-post-template-choice:has(input:checked) { border-color: var(--bs-success) !important; background: var(--bs-light-success); }.manual-post-template-preview { padding: 1rem; border: 1px solid var(--bs-gray-300); border-radius: .5rem; background: var(--bs-gray-100); }.manual-post-template-canvas-wrap { overflow: hidden; border-radius: .5rem; background: #182340; max-width: 540px; margin-inline: auto; }.manual-post-template-canvas-wrap canvas { display: block; width: 100%; aspect-ratio: 1; height: auto; margin: 0 auto; }
 .manual-post-company, .manual-post-destination, .manual-post-choice { transition: border-color .18s ease, background-color .18s ease, box-shadow .18s ease; }
 .manual-post-destination:has(input:checked) { background: #fff; box-shadow: inset 0 0 0 1px var(--bs-primary); }
 .manual-post-destination-icon { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex: 0 0 36px; border-radius: 8px; color: #fff; font-size: 1rem; }
@@ -338,47 +339,93 @@ document.addEventListener('DOMContentLoaded', function () {
     const setHidden = (element, hidden) => element?.classList.toggle('d-none', hidden);
     const refreshCounter = () => { if (counter && textarea) counter.textContent = String(textarea.value.length); };
     const hasScheduledDate = () => Boolean(scheduledForInput?.value);
-    const selectedCompanyCard = () => companyToggles.find((input) => input.checked)?.closest('[data-company-card]') || null;
-    const firstLine = () => (textarea?.value || '').split(/\r?\n/).map((line) => line.trim()).find(Boolean) || '';
-    const firstImageFile = () => Array.from(imageInput?.files || []).find((file) => !file.type.startsWith('video/')) || null;
-    const templateText = () => (socialTemplateText?.value || '').trim() || firstLine() || 'Titular de la publicación';
-    const wrapCanvasText = (context, value, maxWidth) => {
-        const words = value.split(/\s+/).filter(Boolean); const lines = []; let line = '';
-        words.forEach((word) => { const candidate = (line + ' ' + word).trim(); if (line && context.measureText(candidate).width > maxWidth) { lines.push(line); line = word; } else line = candidate; });
-        if (line) lines.push(line); return lines.slice(0, 5);
+    const firstLine = () => Array.from((textarea?.value || '').trim().split(/\r?\n/)[0]).slice(0, 330).join('');
+    const previewCompany = document.getElementById('social-template-company');
+    let previewTimer, previewRequest, previewKey;
+    const loadPreviewImage = async (blob) => {
+        const source = new Image();
+        source.src = URL.createObjectURL(blob);
+        try {
+            await source.decode();
+            return source;
+        } finally {
+            URL.revokeObjectURL(source.src);
+        }
     };
     const drawTemplatePreview = () => {
-        if (!socialTemplateCanvas || !socialTemplate?.checked) return;
-        const context = socialTemplateCanvas.getContext('2d'); if (!context) return;
-        const card = selectedCompanyCard(); const brand = card?.dataset.companyBrand || 'Marca'; const logoUrl = card?.dataset.companyLogo || '';
-        const render = (source) => {
-            context.clearRect(0, 0, 1080, 1080);
-            context.fillStyle = '#243865'; context.fillRect(0, 0, 1080, 1080);
-            if (source) {
-                const scale = Math.max(1080 / source.width, 1080 / source.height); const width = source.width * scale; const height = source.height * scale;
-                context.drawImage(source, (1080 - width) / 2, (1080 - height) / 2, width, height);
-            } else {
-                const gradient = context.createLinearGradient(0, 0, 1080, 1080); gradient.addColorStop(0, '#32507d'); gradient.addColorStop(1, '#111827'); context.fillStyle = gradient; context.fillRect(0, 0, 1080, 1080);
+        if (!socialTemplate?.checked || mode === 'url') return;
+
+        const cards = Array.from(document.querySelectorAll('[data-company-card]'))
+            .filter((card) => card.querySelector('[data-social="1"]:checked'));
+        const previous = previewCompany.value;
+        previewCompany.replaceChildren(...cards.map((card) => new Option(card.dataset.companyBrand, card.dataset.companyCard)));
+        if (cards.some((card) => card.dataset.companyCard === previous)) previewCompany.value = previous;
+        previewCompany.disabled = !cards.length;
+        const card = cards.find((card) => card.dataset.companyCard === previewCompany.value);
+        const file = Array.from(imageInput?.files || []).find((file) => !file.type.startsWith('video/'));
+        const headline = socialTemplateText.value.trim() || firstLine() || 'Titular de la publicación';
+        if (previewKey?.card === card && previewKey?.file === file && previewKey?.headline === headline) return;
+        previewKey = { card, file, headline };
+        clearTimeout(previewTimer);
+        previewRequest?.abort();
+        socialTemplateCanvas.hidden = true;
+        setHidden(socialTemplateCanvas.parentElement, true);
+        if (!card) {
+            socialTemplateBrandNote.textContent = 'Selecciona un destino de Facebook, Instagram o X para ver la plantilla.';
+            return;
+        }
+
+        socialTemplateBrandNote.textContent = 'Preparando vista previa…';
+        const request = new AbortController();
+        previewRequest = request;
+        previewTimer = setTimeout(async () => {
+            try {
+                const response = await fetch(@json(route('admin.manual-posts.template')), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-TOKEN': csrfToken, 'Content-Type': 'application/json', Accept: 'application/json' },
+                    body: JSON.stringify({ company_id: card.dataset.companyCard, headline }),
+                    signal: request.signal,
+                });
+                if (!response.ok) throw new Error();
+                const [overlay, photo] = await Promise.all([
+                    loadPreviewImage(await response.blob()),
+                    file ? loadPreviewImage(file) : null,
+                ]);
+                if (request.signal.aborted) return;
+                const context = socialTemplateCanvas.getContext('2d');
+                context.fillStyle = photo ? '#000' : '#8091ac';
+                context.fillRect(0, 0, 1080, 1080);
+                if (photo) {
+                    const scale = 1080 / Math.min(photo.width, photo.height);
+                    const w = Math.ceil(photo.width * scale), h = Math.ceil(photo.height * scale);
+                    context.drawImage(photo, Math.floor((1080 - w) / 2), Math.floor((1080 - h) / 2), w, h);
+                }
+                context.drawImage(overlay, 0, 0);
+                socialTemplateCanvas.hidden = false;
+                setHidden(socialTemplateCanvas.parentElement, false);
+                socialTemplateBrandNote.textContent = [
+                    photo ? '' : 'Fondo de muestra. La foto se añadirá al generar la imagen.',
+                    card.dataset.companyLogo ? '' : 'Se usará el nombre de la empresa hasta que cargues su logo.',
+                ].filter(Boolean).join(' ');
+            } catch {
+                if (request.signal.aborted) return;
+                previewKey = null;
+                socialTemplateBrandNote.textContent = 'No se pudo cargar la vista previa. Vuelve a seleccionar la plantilla.';
             }
-            const overlay = context.createLinearGradient(0, 650, 0, 1080); overlay.addColorStop(0, 'rgba(0,0,0,.08)'); overlay.addColorStop(1, 'rgba(0,0,0,.72)'); context.fillStyle = overlay; context.fillRect(0, 650, 1080, 430);
-            context.fillStyle = '#0b265e'; context.beginPath(); context.roundRect(650, 42, 388, 126, 42); context.fill();
-            const drawBrand = (logo) => { if (logo) { const scale = Math.min(344 / logo.width, 90 / logo.height); const width = logo.width * scale; const height = logo.height * scale; context.drawImage(logo, 672 + (344 - width) / 2, 60 + (90 - height) / 2, width, height); } else { context.fillStyle = '#fff'; context.font = '700 32px Arial, sans-serif'; context.textAlign = 'center'; context.fillText(brand, 844, 117); } };
-            if (logoUrl) { const logo = new Image(); logo.onload = () => drawBrand(logo); logo.onerror = () => drawBrand(null); logo.src = logoUrl; } else drawBrand(null);
-            const lines = wrapCanvasText(context, templateText(), 950); let fontSize = 48; context.textAlign = 'center'; context.textBaseline = 'alphabetic';
-            while (fontSize > 30) { context.font = '700 ' + fontSize + 'px Arial, sans-serif'; if (wrapCanvasText(context, templateText(), 950).length <= 5) break; fontSize -= 2; }
-            const headline = wrapCanvasText(context, templateText(), 950); const lineHeight = fontSize * 1.22; const startY = 1012 - ((headline.length - 1) * lineHeight);
-            headline.forEach((line, index) => { const y = startY + (index * lineHeight); context.fillStyle = 'rgba(0,0,0,.7)'; context.fillText(line, 543, y + 3); context.fillStyle = '#fff'; context.fillText(line, 540, y); });
-            if (socialTemplateBrandNote) socialTemplateBrandNote.textContent = card ? (logoUrl ? 'Vista previa para ' + brand + '.' : 'Vista previa para ' + brand + '. Configura su logo en Empresas para usarlo aquí.') : 'Selecciona una empresa para ver su marca.';
-        };
-        const file = firstImageFile(); if (!file) { render(null); return; }
-        const source = new Image(); const url = URL.createObjectURL(file); source.onload = () => { render(source); URL.revokeObjectURL(url); }; source.onerror = () => { render(null); URL.revokeObjectURL(url); }; source.src = url;
+        }, 350);
     };
+    previewCompany.addEventListener('change', drawTemplatePreview);
     const syncSocialTemplate = () => {
         const enabled = Boolean(socialTemplate?.checked) && mode !== 'url';
         setHidden(socialTemplatePanel, !enabled); if (socialTemplateText) socialTemplateText.disabled = !enabled;
         if (socialTemplate) socialTemplate.disabled = mode === 'url';
         if (socialTemplateOption) socialTemplateOption.classList.toggle('d-none', mode === 'url');
         if (enabled) drawTemplatePreview();
+        else {
+            clearTimeout(previewTimer);
+            previewRequest?.abort();
+            previewKey = null;
+        }
     };
     const setButton = (busy) => {
         submitButtons.forEach((submitButton) => {
@@ -552,6 +599,9 @@ document.addEventListener('DOMContentLoaded', function () {
         Swal.fire({ title: scheduledSubmission ? 'Programando publicación' : (directSubmission ? 'Publicando contenido' : 'Generando post'), html: '<div class="text-muted">Enviando la información...</div><div class="progress h-8px mt-4"><div class="progress-bar progress-bar-striped progress-bar-animated" style="width:5%"></div></div>', allowEscapeKey: false, allowOutsideClick: false, didOpen: () => Swal.showLoading() });
         try {
             const formData = new FormData(form);
+            if (mode !== 'url' && socialTemplate.checked && !socialTemplateText.value.trim()) {
+                formData.set('social_template_text', firstLine());
+            }
             if (mode !== 'url') {
                 // Avoid shared-hosting WAF rules rejecting long editorial text
                 // inside multipart uploads. Laravel decodes this value before it

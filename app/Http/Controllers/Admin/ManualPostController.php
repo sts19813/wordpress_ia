@@ -15,6 +15,7 @@ use App\Models\SourcePost;
 use App\Models\SourcePostMedia;
 use App\Models\User;
 use App\Services\AiPromptProfileService;
+use App\Services\Images\SocialTemplateImageService;
 use App\Services\OpenAI\AudioTranscriptionService;
 use App\Services\QuickPosts\OriginalPostImageService;
 use App\Services\SchedulerService;
@@ -22,6 +23,7 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -72,6 +74,20 @@ class ManualPostController extends Controller
             'companies' => $companies,
             'activeMode' => in_array($request->query('mode'), ['url', 'voice'], true) ? $request->query('mode') : 'text',
             'reviewTask' => $reviewTask,
+        ]);
+    }
+
+    public function previewTemplate(Request $request, SocialTemplateImageService $templates): Response
+    {
+        $data = $request->validate([
+            'company_id' => ['required', 'integer'],
+            'headline' => ['required', 'string', 'max:330'],
+        ]);
+        $company = Company::where('active', true)->findOrFail($data['company_id']);
+
+        return response($templates->preview($company, $data['headline']), 200, [
+            'Content-Type' => 'image/png',
+            'Cache-Control' => 'private, no-store',
         ]);
     }
 

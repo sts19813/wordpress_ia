@@ -212,7 +212,7 @@ class FacebookPublicationEngine
     /** @return Collection<int, AiImage> */
     private function imagesForPublication(AiArticle $article, ?AiImage $fallback): Collection
     {
-        $isSocialTemplate = data_get($fallback?->source_context, 'origin') === 'social_template';
+        $isSocialTemplate = $fallback?->isSocialTemplate();
         $images = $isSocialTemplate
             ? collect([$fallback])
             : ($article->relationLoaded('images')
@@ -222,6 +222,7 @@ class FacebookPublicationEngine
         return collect($images)
             ->when(! $isSocialTemplate && $fallback && ! $images->contains('id', $fallback->id), fn ($collection) => $collection->prepend($fallback))
             ->filter(fn (AiImage $candidate): bool => $candidate->status === AiImage::STATUS_GENERATED
+                && ($isSocialTemplate || ! $candidate->isSocialTemplate())
                 && filled($candidate->file_path)
                 && $candidate->type !== AiImage::TYPE_VIDEO
                 && ! str_starts_with((string) $candidate->mime_type, 'video/')

@@ -111,6 +111,50 @@ class QuickPostWorkflowTest extends TestCase
         Queue::assertPushedOn('ai-text', GenerateAiArticle::class);
     }
 
+    public function test_manual_template_uses_the_destination_brand_and_keeps_wordpress_original(): void
+    {
+        Queue::fake();
+        Storage::fake('local');
+        $user = User::factory()->create();
+        $first = $user->companies()->create(['name' => 'pulsorsur', 'active' => true]);
+        $second = $user->companies()->create(['name' => 'cancun news', 'active' => true]);
+        $sites = [
+            $this->publicationProfile($user, ['company_id' => $first->id]),
+            $this->publicationProfile($user, ['company_id' => $first->id, 'type' => WordPressSite::TYPE_FACEBOOK_PAGE]),
+            $this->publicationProfile($user, ['company_id' => $second->id, 'type' => WordPressSite::TYPE_INSTAGRAM]),
+        ];
+        $this->actingAs($user)->post(route('admin.manual-posts.store'), [
+            'content' => str_repeat('Contenido de prueba. ', 6),
+            'publish_as_is' => true,
+            'social_template' => true,
+            'social_template_text' => 'Titular de la plantilla',
+            'company_ids' => [$first->id, $second->id],
+            'publication_profile_ids' => array_column($sites, 'id'),
+            'images' => [UploadedFile::fake()->image('nota.jpg', 1200, 630)],
+        ])->assertSessionHasNoErrors();
+        $sent = [];
+        $publisher = Mockery::mock(PublicationService::class);
+        $publisher->shouldReceive('publishNow')->times(3)->andReturnUsing(
+            function ($site, $article, $image) use (&$sent) {
+                $sent[$site->id] = $image;
+
+                return $article->publications()->create([
+                    'wordpress_site_id' => $site->id,
+                    'ai_image_id' => $image->id,
+                    'status' => Publication::STATUS_PUBLISHED,
+                ]);
+            }
+        );
+        $task = Scheduler::query()->sole();
+        (new PublishQuickPost($task->id))->handle($publisher, app(SchedulerService::class));
+        $this->assertSame('original', $sent[$sites[0]->id]->model);
+        foreach (array_slice($sites, 1) as $site) {
+            $image = $sent[$site->id];
+            $this->assertSame($site->company_id, $image->source_context['template']['company_id']);
+        }
+        $this->assertNotSame($sent[$sites[1]->id]->file_path, $sent[$sites[2]->id]->file_path);
+    }
+
     public function test_manual_post_can_publish_supplied_content_and_images_without_ai_generation(): void
     {
         Queue::fake();

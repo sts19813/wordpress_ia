@@ -6,7 +6,6 @@ use App\Models\AiArticle;
 use App\Models\AiImage;
 use App\Models\Company;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use RuntimeException;
 
 class SocialTemplateImageService
@@ -23,8 +22,11 @@ class SocialTemplateImageService
             return null;
         }
 
-        $text = Str::limit(trim((string) preg_replace('/\s+/u', ' ', $text)), 330, '…');
-        $hash = hash('sha256', implode('|', [$source->id, $company->id, $text]));
+        $logo = $company->socialLogoAbsolutePath();
+        $hash = hash('sha256', implode('|', [
+            'informativa-v2', $source->id, $company->id, $text,
+            $logo ? hash_file('sha256', $logo) : $company->name,
+        ]));
         $existing = $article->images()
             ->where('model', 'social-template')
             ->get()
@@ -97,9 +99,7 @@ class SocialTemplateImageService
             try {
                 imagealphablending($canvas, true);
                 $this->copyCover($canvas, $image);
-                $this->drawBottomOverlay($canvas);
-                $this->drawBrand($canvas, $company);
-                $this->drawHeadline($canvas, $text);
+                $this->decorate($canvas, $company, $text);
 
                 ob_start();
                 $encoded = imagejpeg($canvas, null, 92);
@@ -131,144 +131,119 @@ class SocialTemplateImageService
         imagecopyresampled($canvas, $source, $x, $y, 0, 0, $width, $height, $sourceWidth, $sourceHeight);
     }
 
-    private function drawBottomOverlay(\GdImage $canvas): void
+    /** Transparent overlay so previewing never requires uploading the original photo. */
+    public function preview(Company $company, string $text): string
     {
-        for ($row = 0; $row < 420; $row++) {
-            $alpha = min(112, 18 + (int) round(($row / 419) * 94));
-            $black = imagecolorallocatealpha($canvas, 0, 0, 0, $alpha);
-            imagefilledrectangle($canvas, 0, 660 + $row, self::WIDTH, 660 + $row, $black);
+        $canvas = imagecreatetruecolor(self::WIDTH, self::HEIGHT);
+        imagesavealpha($canvas, true);
+        imagealphablending($canvas, false);
+        imagefill($canvas, 0, 0, imagecolorallocatealpha($canvas, 0, 0, 0, 127));
+        imagealphablending($canvas, true);
+        $this->decorate($canvas, $company, $text);
+
+        ob_start();
+        try {
+            imagepng($canvas, null, 3);
+
+            return ob_get_contents();
+        } finally {
+            ob_end_clean();
+            $this->destroy($canvas);
         }
+    }
+
+    private function decorate(\GdImage $canvas, Company $company, string $text): void
+    {
+        imagefilledrectangle($canvas, 0, 754, 1079, 1079, imagecolorallocatealpha($canvas, 0, 0, 0, 72));
+        $this->drawBrand($canvas, $company);
+        $this->drawHeadline($canvas, trim((string) preg_replace('/\s+/u', ' ', $text)));
     }
 
     private function drawBrand(\GdImage $canvas, Company $company): void
     {
-        $left = 650;
-        $top = 42;
-        $width = 388;
-        $height = 126;
-        $background = imagecolorallocatealpha($canvas, 11, 38, 94, 12);
-        $this->roundedRectangle($canvas, $left, $top, $left + $width, $top + $height, 42, $background);
-
-        $logoPath = $company->socialLogoAbsolutePath();
-        $logo = $logoPath ? @imagecreatefromstring((string) @file_get_contents($logoPath)) : false;
+        $path = $company->socialLogoAbsolutePath();
+        $logo = $path ? @imagecreatefromstring((string) @file_get_contents($path)) : false;
+        $light = $path && in_array(basename($path), ['puerto-morelos.png', 'cancunews.png', 'yucatan-noticias.jpg', 'noticias-campeche.jpg'], true);
+        $color = $light ? 0xFFFFFF : 0x132C61;
+        imagefilledellipse($canvas, 740, 108, 100, 100, $color);
+        imagefilledrectangle($canvas, 740, 58, 1079, 157, $color);
 
         if ($logo !== false) {
-            try {
-                $this->copyContained($canvas, $logo, $left + 22, $top + 18, $width - 44, $height - 36);
-            } finally {
-                $this->destroy($logo);
-            }
+            $this->copyContained($canvas, $logo, 744, 62, 316, 96);
+            $this->destroy($logo);
 
             return;
         }
 
-        $this->drawFittedText($canvas, $company->name, $left + 24, $top + 77, $width - 48, 31, [255, 255, 255], false);
+        $size = 28;
+        while ($size > 8 && $this->textWidth($company->name, $size) > 310) {
+            $size--;
+        }
+        $x = 902 - (int) ($this->textWidth($company->name, $size) / 2);
+        imagettftext($canvas, $size, 0, $x, 108 + (int) ($size / 2), 0xFFFFFF, $this->font(), $company->name);
     }
 
     private function drawHeadline(\GdImage $canvas, string $text): void
     {
-        $fontSize = 48;
-        $maxWidth = 950;
-        $maxLines = 5;
-        $lines = $this->wrap($text, $fontSize, $maxWidth);
-
-        while (count($lines) > $maxLines && $fontSize > 30) {
-            $fontSize -= 2;
-            $lines = $this->wrap($text, $fontSize, $maxWidth);
+        // GD measures type in points. At 33 pt the cap height is about 39 px.
+        for ($size = 33; ; $size--) {
+            $lines = $this->wrap($text, $size, 890);
+            $leading = (int) round($size * 1.84);
+            if (count($lines) * $leading <= 266 || $size === 12) {
+                break;
+            }
         }
 
-        $lines = array_slice($lines, 0, $maxLines);
-        if ($lines === []) {
-            return;
-        }
-
-        $lineHeight = (int) round($fontSize * 1.24);
-        $startY = 1015 - ((count($lines) - 1) * $lineHeight);
-
+        $firstBaseline = 1004 - (count($lines) - 1) * $leading;
+        $shadow = imagecolorallocatealpha($canvas, 0, 0, 0, 61);
         foreach ($lines as $index => $line) {
-            $this->drawCenteredText($canvas, $line, 540, $startY + ($index * $lineHeight), $fontSize, [255, 255, 255], true);
+            $x = 1055 - $this->textWidth($line, $size);
+            $y = $firstBaseline + $index * $leading;
+            imagettftext($canvas, $size, 0, $x + 7, $y + 6, $shadow, $this->font(), $line);
+            imagettftext($canvas, $size, 0, $x, $y, 0xFFFFFF, $this->font(), $line);
         }
     }
 
     /** @return array<int, string> */
     private function wrap(string $text, int $fontSize, int $maxWidth): array
     {
-        $words = preg_split('/\s+/u', trim($text)) ?: [];
         $lines = [];
         $line = '';
-
-        foreach ($words as $word) {
+        foreach (explode(' ', $text) as $word) {
             $candidate = trim($line.' '.$word);
-            if ($line !== '' && $this->textWidth($candidate, $fontSize) > $maxWidth) {
-                $lines[] = $line;
-                $line = $word;
-            } else {
+            if ($this->textWidth($candidate, $fontSize) <= $maxWidth) {
                 $line = $candidate;
+
+                continue;
+            }
+            if ($line !== '') {
+                $lines[] = $line;
+            }
+            $line = $word;
+            if ($this->textWidth($line, $fontSize) > $maxWidth) {
+                $line = '';
+                foreach (mb_str_split($word) as $character) {
+                    if ($this->textWidth($line.$character, $fontSize) > $maxWidth) {
+                        $lines[] = $line;
+                        $line = '';
+                    }
+                    $line .= $character;
+                }
             }
         }
-
-        if ($line !== '') {
-            $lines[] = $line;
-        }
+        $lines[] = $line;
 
         return $lines;
     }
 
-    private function drawCenteredText(\GdImage $canvas, string $text, int $centerX, int $baselineY, int $fontSize, array $color, bool $shadow): void
-    {
-        $font = $this->font();
-        if (! $font) {
-            imagestring($canvas, 5, max(0, $centerX - (int) (strlen($text) * 4)), $baselineY - 16, $text, imagecolorallocate($canvas, ...$color));
-
-            return;
-        }
-
-        $box = imagettfbbox($fontSize, 0, $font, $text);
-        $width = abs((int) ($box[2] - $box[0]));
-        $x = $centerX - (int) floor($width / 2);
-        $foreground = imagecolorallocate($canvas, ...$color);
-
-        if ($shadow) {
-            $shadowColor = imagecolorallocatealpha($canvas, 0, 0, 0, 38);
-            imagettftext($canvas, $fontSize, 0, $x + 3, $baselineY + 3, $shadowColor, $font, $text);
-        }
-
-        imagettftext($canvas, $fontSize, 0, $x, $baselineY, $foreground, $font, $text);
-    }
-
-    private function drawFittedText(\GdImage $canvas, string $text, int $x, int $baselineY, int $maxWidth, int $fontSize, array $color, bool $shadow): void
-    {
-        while ($fontSize > 16 && $this->textWidth($text, $fontSize) > $maxWidth) {
-            $fontSize--;
-        }
-
-        $this->drawCenteredText($canvas, $text, $x + (int) floor($maxWidth / 2), $baselineY, $fontSize, $color, $shadow);
-    }
-
     private function textWidth(string $text, int $fontSize): int
     {
-        $font = $this->font();
-        if (! $font) {
-            return strlen($text) * imagefontwidth(5);
-        }
-
-        $box = imagettfbbox($fontSize, 0, $font, $text);
-
-        return abs((int) ($box[2] - $box[0]));
+        return imagettfbbox($fontSize, 0, $this->font(), $text)[2];
     }
 
-    private function font(): ?string
+    private function font(): string
     {
-        foreach ([
-            '/usr/share/fonts/google-droid/DroidSans-Bold.ttf',
-            '/System/Library/Fonts/Supplemental/Verdana Bold.ttf',
-        ] as $path) {
-            if (is_file($path)) {
-                return $path;
-            }
-        }
-
-        return null;
+        return resource_path('fonts/Anton-Regular.ttf');
     }
 
     private function copyContained(\GdImage $canvas, \GdImage $source, int $x, int $y, int $maxWidth, int $maxHeight): void
@@ -282,16 +257,6 @@ class SocialTemplateImageService
         $targetY = $y + (int) floor(($maxHeight - $height) / 2);
 
         imagecopyresampled($canvas, $source, $targetX, $targetY, 0, 0, $width, $height, $sourceWidth, $sourceHeight);
-    }
-
-    private function roundedRectangle(\GdImage $image, int $x1, int $y1, int $x2, int $y2, int $radius, int $color): void
-    {
-        imagefilledrectangle($image, $x1 + $radius, $y1, $x2 - $radius, $y2, $color);
-        imagefilledrectangle($image, $x1, $y1 + $radius, $x2, $y2 - $radius, $color);
-        imagefilledellipse($image, $x1 + $radius, $y1 + $radius, $radius * 2, $radius * 2, $color);
-        imagefilledellipse($image, $x2 - $radius, $y1 + $radius, $radius * 2, $radius * 2, $color);
-        imagefilledellipse($image, $x1 + $radius, $y2 - $radius, $radius * 2, $radius * 2, $color);
-        imagefilledellipse($image, $x2 - $radius, $y2 - $radius, $radius * 2, $radius * 2, $color);
     }
 
     private function destroy(\GdImage $image): void
