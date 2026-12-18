@@ -7,6 +7,7 @@ use App\Models\AiImage;
 use App\Models\Company;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
+use UnexpectedValueException;
 
 class SocialTemplateImageService
 {
@@ -18,13 +19,25 @@ class SocialTemplateImageService
     {
         $source = $this->sourceImage($article);
 
-        if (! $source) {
-            return null;
-        }
+        return $source ? $this->store($article, $company, $text, $source) : null;
+    }
 
+    public function createForSourceArticle(AiArticle $article, Company $company): AiImage
+    {
+        $headline = html_entity_decode(strip_tags($article->title), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        // The draft already tried the source photo and the profile's AI fallback.
+        try {
+            return $this->store($article, $company, $headline, $this->sourceImage($article));
+        } catch (UnexpectedValueException) {
+            return $this->store($article, $company, $headline, null);
+        }
+    }
+
+    private function store(AiArticle $article, Company $company, string $text, ?AiImage $source): AiImage
+    {
         $logo = $company->socialLogoAbsolutePath();
         $hash = hash('sha256', implode('|', [
-            'informativa-v2', $source->id, $company->id, $text,
+            'informativa-v2', $source?->id, $company->id, $text,
             $logo ? hash_file('sha256', $logo) : $company->name,
         ]));
         $existing = $article->images()
@@ -41,7 +54,9 @@ class SocialTemplateImageService
 
         $binary = $this->render($source, $company, $text);
         $path = "ai-images/{$article->id}/social-template-{$company->id}-".substr($hash, 0, 16).'.jpg';
-        Storage::disk('local')->put($path, $binary);
+        if (! Storage::disk('local')->put($path, $binary)) {
+            throw new RuntimeException('No se pudo guardar la plantilla social.');
+        }
 
         return $article->images()->create([
             'type' => AiImage::TYPE_VARIANT,
@@ -56,7 +71,7 @@ class SocialTemplateImageService
                 'template' => [
                     'name' => 'informativa',
                     'company_id' => $company->id,
-                    'source_image_id' => $source->id,
+                    'source_image_id' => $source?->id,
                     'hash' => $hash,
                 ],
             ],
@@ -78,16 +93,16 @@ class SocialTemplateImageService
             ->first();
     }
 
-    private function render(AiImage $source, Company $company, string $text): string
+    private function render(?AiImage $source, Company $company, string $text): string
     {
         if (! function_exists('imagecreatefromstring') || ! function_exists('imagejpeg')) {
             throw new RuntimeException('El servidor necesita la extensión GD para crear la plantilla social.');
         }
 
-        $image = @imagecreatefromstring(Storage::disk('local')->get((string) $source->file_path));
+        $image = $source ? @imagecreatefromstring((string) Storage::disk('local')->get($source->file_path)) : null;
 
         if ($image === false) {
-            throw new RuntimeException('La imagen elegida no es válida para crear la plantilla social.');
+            throw new UnexpectedValueException('La imagen elegida no es válida para crear la plantilla social.');
         }
 
         try {
@@ -98,8 +113,12 @@ class SocialTemplateImageService
 
             try {
                 imagealphablending($canvas, true);
-                $this->copyCover($canvas, $image);
-                $this->decorate($canvas, $company, $text);
+                if ($image) {
+                    $this->copyCover($canvas, $image);
+                    $this->decorate($canvas, $company, $text);
+                } else {
+                    $this->drawHeadlineCard($canvas, $company, $text);
+                }
 
                 ob_start();
                 $encoded = imagejpeg($canvas, null, 92);
@@ -114,8 +133,20 @@ class SocialTemplateImageService
                 $this->destroy($canvas);
             }
         } finally {
-            $this->destroy($image);
+            if ($image) {
+                $this->destroy($image);
+            }
         }
+    }
+
+    private function drawHeadlineCard(\GdImage $canvas, Company $company, string $text): void
+    {
+        imagefill($canvas, 0, 0, 0x0D2047);
+        imagefilledellipse($canvas, 1050, -420, 1680, 1430, 0x1C417F);
+        imagefilledellipse($canvas, 130, 1490, 1650, 1090, 0x153368);
+        imagefilledrectangle($canvas, 828, 896, 1000, 906, 0xFBB42A);
+        $this->drawBrand($canvas, $company);
+        $this->drawHeadline($canvas, $text, true);
     }
 
     private function copyCover(\GdImage $canvas, \GdImage $source): void
@@ -156,7 +187,7 @@ class SocialTemplateImageService
     {
         imagefilledrectangle($canvas, 0, 754, 1079, 1079, imagecolorallocatealpha($canvas, 0, 0, 0, 72));
         $this->drawBrand($canvas, $company);
-        $this->drawHeadline($canvas, trim((string) preg_replace('/\s+/u', ' ', $text)));
+        $this->drawHeadline($canvas, $text);
     }
 
     private function drawBrand(\GdImage $canvas, Company $company): void
@@ -183,21 +214,24 @@ class SocialTemplateImageService
         imagettftext($canvas, $size, 0, $x, 108 + (int) ($size / 2), 0xFFFFFF, $this->font(), $company->name);
     }
 
-    private function drawHeadline(\GdImage $canvas, string $text): void
+    private function drawHeadline(\GdImage $canvas, string $text, bool $fullCard = false): void
     {
+        $text = trim((string) preg_replace('/\s+/u', ' ', $text));
         // GD measures type in points. At 33 pt the cap height is about 39 px.
-        for ($size = 33; ; $size--) {
+        for ($size = $fullCard ? 62 : 33; ; $size--) {
             $lines = $this->wrap($text, $size, 890);
             $leading = (int) round($size * 1.84);
-            if (count($lines) * $leading <= 266 || $size === 12) {
+            if (count($lines) * $leading <= ($fullCard ? 600 : 266) || $size === 12) {
                 break;
             }
         }
 
-        $firstBaseline = 1004 - (count($lines) - 1) * $leading;
+        $firstBaseline = $fullCard
+            ? 565 + (int) round($size * 0.55 - (count($lines) - 1) * $leading / 2)
+            : 1004 - (count($lines) - 1) * $leading;
         $shadow = imagecolorallocatealpha($canvas, 0, 0, 0, 61);
         foreach ($lines as $index => $line) {
-            $x = 1055 - $this->textWidth($line, $size);
+            $x = ($fullCard ? 1000 : 1055) - $this->textWidth($line, $size);
             $y = $firstBaseline + $index * $leading;
             imagettftext($canvas, $size, 0, $x + 7, $y + 6, $shadow, $this->font(), $line);
             imagettftext($canvas, $size, 0, $x, $y, 0xFFFFFF, $this->font(), $line);

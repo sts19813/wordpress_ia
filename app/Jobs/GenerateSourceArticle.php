@@ -9,6 +9,7 @@ use App\Models\Scheduler;
 use App\Models\SourceSite;
 use App\Models\WordPressSite;
 use App\Services\AiArticleService;
+use App\Services\Images\SocialTemplateImageService;
 use App\Services\PublicationService;
 use App\Services\SchedulerService;
 use Illuminate\Bus\Queueable;
@@ -52,6 +53,7 @@ class GenerateSourceArticle implements ShouldBeUnique, ShouldQueue
         AiArticleService $articles,
         PublicationService $publications,
         SchedulerService $scheduler,
+        SocialTemplateImageService $templates,
     ): void {
         $task = Scheduler::query()
             ->with(['user', 'article.images', 'sourcePost', 'publication'])
@@ -123,6 +125,7 @@ class GenerateSourceArticle implements ShouldBeUnique, ShouldQueue
                 ->whereIn('id', $profileIds)
                 ->where('active', true)
                 ->where('status', WordPressSite::STATUS_ACTIVE)
+                ->with('company:id,name,social_logo_path')
                 ->get()
                 ->sortBy(fn (WordPressSite $profile) => $profile->isSocial() ? 1 : 0)
                 ->values();
@@ -152,6 +155,7 @@ class GenerateSourceArticle implements ShouldBeUnique, ShouldQueue
             $failed = collect();
             $article->load('images');
             $image = $article->mainImage();
+            $socialImages = [];
 
             foreach ($publicationProfiles as $publicationProfile) {
                 $existing = Publication::query()
@@ -173,7 +177,25 @@ class GenerateSourceArticle implements ShouldBeUnique, ShouldQueue
                     min(99, 91 + $successful->count() + $failed->count()),
                     'Enviando el artículo a '.$publicationProfile->typeLabel().' “'.$publicationProfile->name.'”.',
                 );
-                $publication = $publications->publishNow($publicationProfile, $article, $image);
+                $publicationImage = $image;
+                if ($publicationProfile->isFacebookPage() || $publicationProfile->isInstagram()) {
+                    $company = $publicationProfile->company;
+                    if ($company && ! array_key_exists($company->id, $socialImages)) {
+                        try {
+                            $template = $templates->createForSourceArticle($article, $company);
+                            $socialImages[$company->id] = $template;
+                            if (! data_get($template->source_context, 'template.source_image_id')) {
+                                $scheduler->addEvent($task, 'info', "Sin foto disponible. Se creó una tarjeta con el titular y la marca de {$company->name}.");
+                            }
+                        } catch (Throwable $exception) {
+                            report($exception);
+                            $socialImages[$company->id] = null;
+                            $scheduler->addEvent($task, 'warning', "No se pudo preparar la plantilla de {$company->name}. Se intentará publicar con el contenido original.");
+                        }
+                    }
+                    $publicationImage = $socialImages[$company?->id] ?? $image;
+                }
+                $publication = $publications->publishNow($publicationProfile, $article, $publicationImage);
                 $task->update(['publication_id' => $publication->id]);
 
                 if ($publication->isSuccessful()) {

@@ -12,11 +12,16 @@ use App\Models\SourceSite;
 use App\Models\User;
 use App\Models\WordPressSite;
 use App\Services\AiPromptProfileService;
+use App\Services\SourcePipelineService;
 use App\Services\SourcePublicationPlanner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class SourcePipelineQueueTest extends TestCase
@@ -236,6 +241,96 @@ class SourcePipelineQueueTest extends TestCase
             ->assertSee('Ver fuente')
             ->assertSee('Ver publicado')
             ->assertSee('https://target.test/analisis-paquete-economico');
+    }
+
+    public static function sourceImages(): array
+    {
+        return [
+            'foto de la fuente' => [true, true],
+            'foto generada por IA' => [false, true],
+            'sin foto disponible' => [false, false],
+        ];
+    }
+
+    #[DataProvider('sourceImages')]
+    public function test_daily_posts_share_a_branded_image_on_meta_only(bool $sourcePhoto, bool $generate): void
+    {
+        Queue::fake();
+        Storage::fake('local');
+        Storage::fake('public');
+        config(['services.openai.api_key' => 'test-key']);
+        $user = User::factory()->create();
+        $profile = app(AiPromptProfileService::class)->ensureDefaultFor($user);
+        $profile->update(['use_source_image' => true, 'generate_image' => $generate]);
+        $company = $user->companies()->create(['name' => 'Cancún News', 'active' => true]);
+        $destinations = [];
+        foreach ([
+            WordPressSite::TYPE_WORDPRESS => ['rest_api_url' => 'https://wp.test', 'username' => 'editor', 'application_password' => 'demo'],
+            WordPressSite::TYPE_FACEBOOK_PAGE => ['facebook_page_id' => '123', 'facebook_access_token' => 'demo'],
+            WordPressSite::TYPE_INSTAGRAM => ['instagram_account_id' => '456', 'instagram_access_token' => 'demo'],
+        ] as $type => $attributes) {
+            $destinations[$type] = $user->wordpressSites()->create([
+                'company_id' => $company->id,
+                'name' => $type,
+                'type' => $type,
+                'status' => WordPressSite::STATUS_ACTIVE,
+                'active' => true,
+                ...$attributes,
+            ]);
+        }
+        $site = $this->sourceSite($user, $profile->id, ['company_id' => $company->id, 'auto_publish' => true]);
+        $source = SourcePost::create([
+            'source_site_id' => $site->id,
+            'title' => 'Paquete económico',
+            'content' => strip_tags($this->completeSourceHtml()),
+            'url' => 'https://source.test/nota',
+            'hash' => hash('sha256', 'nota'),
+            'status' => SourcePost::STATUS_FETCHED,
+            'image_url' => $sourcePhoto ? 'https://source.test/nota.jpg' : null,
+        ]);
+        $photo = UploadedFile::fake()->image('nota.jpg', 1200, 800)->get();
+        Http::preventStrayRequests();
+        Http::fake([
+            'source.test/nota.jpg' => Http::response($photo, 200, ['Content-Type' => 'image/jpeg']),
+            '*/responses' => Http::response(['output' => [['content' => [['type' => 'output_text', 'text' => json_encode([
+                'title' => 'Aprueban el paquete económico',
+                'content' => $this->completeSourceHtml(),
+                'excerpt' => 'Resumen de la nota',
+                'slug' => 'paquete-economico',
+            ])]]]]]),
+            '*/images/generations' => Http::response(['data' => [['b64_json' => base64_encode($photo)]]]),
+            'wp.test/wp-json/wp/v2/media' => Http::response(['id' => 32, 'source_url' => 'https://wp.test/foto.jpg']),
+            'wp.test/wp-json/wp/v2/posts' => Http::response(['id' => 45, 'link' => 'https://wp.test/nota', 'status' => 'publish']),
+            'graph.facebook.com/*/me?*' => Http::response(['id' => '123', 'name' => 'Noticias', 'category' => 'News']),
+            'graph.facebook.com/*/123/photos' => Http::response(['id' => 'photo']),
+            'graph.facebook.com/*/123/feed' => Http::response(['id' => '123_789']),
+            'graph.facebook.com/*/123_789*' => Http::response(['permalink_url' => 'https://www.facebook.com/123/posts/789']),
+            'graph.facebook.com/*/456/media' => Http::response(['id' => 'container']),
+            'graph.facebook.com/*/container*' => Http::response(['status_code' => 'FINISHED']),
+            'graph.facebook.com/*/456/media_publish' => Http::response(['id' => 'ig-post']),
+            'graph.facebook.com/*/ig-post*' => Http::response(['permalink' => 'https://www.instagram.com/p/demo/']),
+        ]);
+
+        $pipeline = app(SourcePipelineService::class);
+        $task = $pipeline->enqueueArticles($pipeline->enqueueScan($site), [$source->id])->sole();
+        app()->call([new GenerateSourceArticle($task->id, $site->id), 'handle']);
+
+        $this->assertSame(Scheduler::STATUS_COMPLETED, $task->refresh()->status, (string) $task->last_error);
+        $article = $task->article;
+        $template = $article->images()->where('model', 'social-template')->sole();
+        $this->assertSame($company->id, $template->source_context['template']['company_id']);
+        $this->assertSame($article->mainImage()?->id, $template->source_context['template']['source_image_id']);
+        $this->assertSame($sourcePhoto ? 'original' : ($generate ? $profile->image_model : null), $article->mainImage()?->model);
+        foreach ($destinations as $destination) {
+            $post = $article->publications()->where('wordpress_site_id', $destination->id)->sole();
+            $this->assertSame(Publication::STATUS_PUBLISHED, $post->status, (string) $post->error_message);
+            $this->assertSame($destination->isSocial() ? $template->id : $article->mainImage()?->id, $post->ai_image_id);
+        }
+        $this->assertCount((int) (! $sourcePhoto && $generate), Http::recorded(fn (Request $r) => str_ends_with($r->url(), '/images/generations')));
+        $this->assertCount((int) ($sourcePhoto || $generate), Http::recorded(fn (Request $r) => str_ends_with($r->url(), '/wp-json/wp/v2/media')));
+        Storage::disk('public')->assertExists("instagram-media/{$template->id}.jpg");
+        Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/123/photos')
+            && $r->hasFile('source', Storage::disk('local')->get($template->file_path), basename($template->file_path)));
     }
 
     public function test_scan_creates_only_the_configured_number_of_generation_jobs(): void
