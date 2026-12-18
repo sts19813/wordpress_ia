@@ -102,8 +102,8 @@
                                 <div class="manual-post-template-preview d-none mt-4" id="social-template-preview-panel">
                                     <label for="social-template-text" class="form-label fw-bold fs-8 mb-2">Texto en la imagen</label>
                                     <textarea id="social-template-text" name="social_template_text" class="form-control form-control-solid" rows="3" maxlength="330" placeholder="Titular para la imagen">{{ old('social_template_text') }}</textarea>
-                                    <label for="social-template-company" class="form-label fw-bold fs-8 mt-4">Vista previa por empresa</label>
-                                    <select class="form-select form-select-solid" id="social-template-company"></select>
+                                    <div class="fw-bold fs-8 mt-4">Vista previa · Pulso Sur</div>
+                                    <div class="form-text">Cada empresa publicará con su propio logo.</div>
                                     <div class="manual-post-template-canvas-wrap mt-4"><canvas id="social-template-canvas" width="1080" height="1080" aria-label="Vista previa de plantilla social"></canvas></div>
                                     <div class="text-muted fs-8 mt-2" id="social-template-brand-note" role="status"></div>
                                 </div>
@@ -137,7 +137,7 @@
                                             $companyProfileIds = $company->publicationProfiles->pluck('id')->map(fn ($id) => (int) $id)->all();
                                             $companyChecked = in_array($company->id, $oldCompanyIds, true) || count(array_intersect($companyProfileIds, $oldPublicationProfileIds)) > 0;
                                         @endphp
-                                        <div class="manual-post-company rounded border p-4 mb-4" data-company-card="{{ $company->id }}" data-company-brand="{{ $company->name }}" data-company-logo="{{ $company->socialLogoUrl() }}">
+                                        <div class="manual-post-company rounded border p-4 mb-4">
                                             <label class="d-flex align-items-start gap-3 cursor-pointer mb-3">
                                                 <input class="form-check-input mt-1" type="checkbox" name="company_ids[]" value="{{ $company->id }}" data-company-toggle="{{ $company->id }}" @checked($companyChecked)>
                                                 <span class="min-w-0"><span class="fw-bold text-gray-900 d-block">{{ $company->name }}</span><span class="text-muted fs-8">{{ $company->publicationProfiles->count() }} destino(s) activo(s)</span></span>
@@ -155,7 +155,7 @@
                                                             $destinationChecked = in_array($publicationProfile->id, $oldPublicationProfileIds, true) || (in_array($company->id, $oldCompanyIds, true) && $oldPublicationProfileIds === []);
                                                         @endphp
                                                         <label class="manual-post-destination d-flex align-items-center gap-3 rounded p-3 cursor-pointer">
-                                                            <input class="form-check-input" type="checkbox" name="publication_profile_ids[]" value="{{ $publicationProfile->id }}" data-company-destination="{{ $company->id }}" data-social="{{ (int) $publicationProfile->isSocial() }}" @checked($destinationChecked)>
+                                                            <input class="form-check-input" type="checkbox" name="publication_profile_ids[]" value="{{ $publicationProfile->id }}" data-company-destination="{{ $company->id }}" @checked($destinationChecked)>
                                                             <span class="manual-post-destination-icon {{ $destinationClass }}">@if ($publicationProfile->isFacebookPage())<i class="ki-outline ki-facebook"></i>@elseif ($publicationProfile->isInstagram())<i class="ki-outline ki-instagram"></i>@elseif ($publicationProfile->isX())<strong>X</strong>@else<strong>W</strong>@endif</span>
                                                             <span class="min-w-0 flex-grow-1"><span class="fw-semibold text-gray-900 d-block">{{ $publicationProfile->name }}</span><span class="text-muted fs-8 d-block text-truncate">{{ $publicationProfile->typeLabel() }}</span></span>
                                                         </label>
@@ -340,7 +340,6 @@ document.addEventListener('DOMContentLoaded', function () {
     const refreshCounter = () => { if (counter && textarea) counter.textContent = String(textarea.value.length); };
     const hasScheduledDate = () => Boolean(scheduledForInput?.value);
     const firstLine = () => Array.from((textarea?.value || '').trim().split(/\r?\n/)[0]).slice(0, 330).join('');
-    const previewCompany = document.getElementById('social-template-company');
     let previewTimer, previewRequest, previewKey;
     const loadPreviewImage = async (blob) => {
         const source = new Image();
@@ -355,25 +354,14 @@ document.addEventListener('DOMContentLoaded', function () {
     const drawTemplatePreview = () => {
         if (!socialTemplate?.checked || mode === 'url') return;
 
-        const cards = Array.from(document.querySelectorAll('[data-company-card]'))
-            .filter((card) => card.querySelector('[data-social="1"]:checked'));
-        const previous = previewCompany.value;
-        previewCompany.replaceChildren(...cards.map((card) => new Option(card.dataset.companyBrand, card.dataset.companyCard)));
-        if (cards.some((card) => card.dataset.companyCard === previous)) previewCompany.value = previous;
-        previewCompany.disabled = !cards.length;
-        const card = cards.find((card) => card.dataset.companyCard === previewCompany.value);
         const file = Array.from(imageInput?.files || []).find((file) => !file.type.startsWith('video/'));
         const headline = socialTemplateText.value.trim() || firstLine() || 'Titular de la publicación';
-        if (previewKey?.card === card && previewKey?.file === file && previewKey?.headline === headline) return;
-        previewKey = { card, file, headline };
+        if (previewKey?.file === file && previewKey?.headline === headline) return;
+        previewKey = { file, headline };
         clearTimeout(previewTimer);
         previewRequest?.abort();
         socialTemplateCanvas.hidden = true;
         setHidden(socialTemplateCanvas.parentElement, true);
-        if (!card) {
-            socialTemplateBrandNote.textContent = 'Selecciona un destino de Facebook, Instagram o X para ver la plantilla.';
-            return;
-        }
 
         socialTemplateBrandNote.textContent = 'Preparando vista previa…';
         const request = new AbortController();
@@ -383,7 +371,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 const response = await fetch(@json(route('admin.manual-posts.template')), {
                     method: 'POST',
                     headers: { 'X-CSRF-TOKEN': csrfToken, 'Content-Type': 'application/json', Accept: 'application/json' },
-                    body: JSON.stringify({ company_id: card.dataset.companyCard, headline }),
+                    body: JSON.stringify({ headline }),
                     signal: request.signal,
                 });
                 if (!response.ok) throw new Error();
@@ -403,10 +391,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 context.drawImage(overlay, 0, 0);
                 socialTemplateCanvas.hidden = false;
                 setHidden(socialTemplateCanvas.parentElement, false);
-                socialTemplateBrandNote.textContent = [
-                    photo ? '' : 'Fondo de muestra. La foto se añadirá al generar la imagen.',
-                    card.dataset.companyLogo ? '' : 'Se usará el nombre de la empresa hasta que cargues su logo.',
-                ].filter(Boolean).join(' ');
+                socialTemplateBrandNote.textContent = photo ? '' : 'Fondo de muestra. La foto se añadirá al generar la imagen.';
             } catch {
                 if (request.signal.aborted) return;
                 previewKey = null;
@@ -414,7 +399,6 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         }, 350);
     };
-    previewCompany.addEventListener('change', drawTemplatePreview);
     const syncSocialTemplate = () => {
         const enabled = Boolean(socialTemplate?.checked) && mode !== 'url';
         setHidden(socialTemplatePanel, !enabled); if (socialTemplateText) socialTemplateText.disabled = !enabled;
@@ -472,12 +456,11 @@ document.addEventListener('DOMContentLoaded', function () {
         if (directSubmitButton) directSubmitButton.disabled = mode === 'url';
         syncPublicationOptions();
     };
-    const syncCompany = (companyId, checked) => { destinationChecks.filter((input) => Number(input.dataset.companyDestination) === Number(companyId)).forEach((input) => { input.checked = checked; }); drawTemplatePreview(); };
+    const syncCompany = (companyId, checked) => { destinationChecks.filter((input) => Number(input.dataset.companyDestination) === Number(companyId)).forEach((input) => { input.checked = checked; }); };
     const syncCompanyFromDestinations = (companyId) => {
         const destinations = destinationChecks.filter((input) => Number(input.dataset.companyDestination) === Number(companyId));
         const toggle = companyToggles.find((input) => Number(input.dataset.companyToggle) === Number(companyId));
         if (toggle) toggle.checked = destinations.length > 0 && destinations.some((input) => input.checked);
-        drawTemplatePreview();
     };
     const swalError = (title, message) => Swal.fire({ icon: 'error', title, text: message || 'No fue posible continuar. Intenta nuevamente.' });
     const encodeUtf8ForTransport = (value) => {
@@ -554,7 +537,7 @@ document.addEventListener('DOMContentLoaded', function () {
     socialTemplateText?.addEventListener('input', drawTemplatePreview);
     companyToggles.forEach((toggle) => toggle.addEventListener('change', () => syncCompany(toggle.dataset.companyToggle, toggle.checked)));
     destinationChecks.forEach((input) => input.addEventListener('change', () => syncCompanyFromDestinations(input.dataset.companyDestination)));
-    selectAll?.addEventListener('click', () => { const shouldCheck = destinationChecks.some((input) => !input.checked); companyToggles.forEach((input) => { input.checked = shouldCheck; }); destinationChecks.forEach((input) => { input.checked = shouldCheck; }); drawTemplatePreview(); });
+    selectAll?.addEventListener('click', () => { const shouldCheck = destinationChecks.some((input) => !input.checked); companyToggles.forEach((input) => { input.checked = shouldCheck; }); destinationChecks.forEach((input) => { input.checked = shouldCheck; }); });
     imageInput?.addEventListener('change', () => {
         const files = Array.from(imageInput.files || []).slice(0, 8); preview.innerHTML = '';
         if ((imageInput.files || []).length > 8) { const transfer = new DataTransfer(); files.forEach((file) => transfer.items.add(file)); imageInput.files = transfer.files; }

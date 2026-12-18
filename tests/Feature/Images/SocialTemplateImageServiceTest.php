@@ -39,11 +39,12 @@ class SocialTemplateImageServiceTest extends TestCase
         $this->assertStringEndsWith('/company-logos/custom.png', $company->socialLogoAbsolutePath());
     }
 
-    public function test_preview_uses_the_reference_layout_and_only_active_companies(): void
+    public function test_preview_always_uses_pulso_sur_even_without_destinations(): void
     {
         $user = User::factory()->create();
-        $company = $user->companies()->create(['name' => 'pulsorsur', 'active' => true]);
-        $payload = ['company_id' => $company->id, 'headline' => 'Quintana Roo aprueba presupuesto de 54 mil 803 millones de pesos para 2027, sin nuevos impuestos ni aumentos en las tasas vigentes; el Visitax permanecerá sin cambios.'];
+        $this->actingAs($user)->get(route('admin.manual-posts.create'))
+            ->assertOk()->assertSee('Vista previa · Pulso Sur')->assertDontSee('social-template-company');
+        $payload = ['headline' => 'Quintana Roo aprueba presupuesto de 54 mil 803 millones de pesos para 2027, sin nuevos impuestos ni aumentos en las tasas vigentes; el Visitax permanecerá sin cambios.'];
         $route = route('admin.manual-posts.template');
         $response = $this->actingAs($user)->postJson($route, $payload);
         $response->assertOk()->assertHeader('Content-Type', 'image/png');
@@ -56,8 +57,9 @@ class SocialTemplateImageServiceTest extends TestCase
             $this->assertEqualsWithDelta([188, 331, 197, 454][$i], min($white), 22);
             $this->assertEqualsWithDelta(1052, max($white), 24);
         }
-        $company->update(['active' => false]);
-        $this->postJson($route, $payload)->assertNotFound();
+        $other = $user->companies()->create(['name' => 'cancun news', 'active' => true]);
+        $this->postJson($route, $payload + ['company_id' => $other->id])
+            ->assertOk()->assertContent($response->getContent());
     }
 
     public function test_it_creates_a_square_branded_image_from_the_article_image(): void

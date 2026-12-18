@@ -80,10 +80,9 @@ class ManualPostController extends Controller
     public function previewTemplate(Request $request, SocialTemplateImageService $templates): Response
     {
         $data = $request->validate([
-            'company_id' => ['required', 'integer'],
             'headline' => ['required', 'string', 'max:330'],
         ]);
-        $company = Company::where('active', true)->findOrFail($data['company_id']);
+        $company = new Company(['name' => 'Pulso Sur']);
 
         return response($templates->preview($company, $data['headline']), 200, [
             'Content-Type' => 'image/png',
